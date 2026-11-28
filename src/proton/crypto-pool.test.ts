@@ -108,20 +108,19 @@ test('a key Proton clients lock with iterated S2K unlocks while a walk’s Argon
     expect(unlocksFinishedFirst).toBeLessThan(2);
 }, 60_000);
 
-test('a read unlocks its Argon2-locked key within 1 s while a walk has 30 Argon2 unlocks queued (#159)', async () => {
+test('a read unlocks its Argon2-locked key before a walk with 30 Argon2 unlocks queued finishes 3 more of them (#159)', async () => {
     const walk = startWalkUnlocks(30, 'listing');
     await Bun.sleep(100);
 
-    const started = performance.now();
+    const finishedBeforeRead = walk.state.finished;
     const key = await servingRequest({ read: true }, () => CryptoProxy.importPrivateKey({ armoredKey: readKey, passphrase: 'pw' }));
-    const tookMs = performance.now() - started;
-    const unlocksFinishedFirst = walk.state.finished;
+    const finishedDuringRead = walk.state.finished - finishedBeforeRead;
     await walk.done;
 
     expect(key.getVersion()).toBe(6);
-    // Behind the walk's 30 unlocks of about 0.4 s each, the read would wait about 12 s.
-    expect(tookMs).toBeLessThan(1000);
-    expect(unlocksFinishedFirst).toBeLessThan(5);
+    // Behind the walk's queued unlocks, the read would see most of the 30 finish first. Counting
+    // the walk's unlocks, not seconds, keeps a slow runner from failing a read that did not wait (#196).
+    expect(finishedDuringRead).toBeLessThan(3);
 }, 120_000);
 
 test('a listing a path lookup asks for during a walk waits for one of the walk’s 30 queued Argon2 unlocks, not all of them (#159)', async () => {
