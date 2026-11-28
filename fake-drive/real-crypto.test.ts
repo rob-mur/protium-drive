@@ -31,6 +31,12 @@ function openWithRealCrypto(): void {
     client = new FakeDriveClient(drive);
 }
 
+/**
+ * A test here starts the crypto workers and runs an Argon2 unlock: about 1 s on an idle machine,
+ * but 5.6 s on a loaded CI runner, past bun's 5 s default (#196). The crypto pool's tests allow as much.
+ */
+const REAL_CRYPTO_TIMEOUT_MS = 60_000;
+
 const bytes = (text: string) => new TextEncoder().encode(text);
 const text = (data: Uint8Array) => new TextDecoder().decode(data);
 
@@ -67,7 +73,7 @@ describe('a Drive with real crypto', () => {
         } finally {
             imports.mockRestore();
         }
-    });
+    }, REAL_CRYPTO_TIMEOUT_MS);
 
     test('a download gives the content it decrypted, by stream and by seekable stream', async () => {
         const content = bytes('x'.repeat(200 * 1024));
@@ -86,7 +92,7 @@ describe('a Drive with real crypto', () => {
         } finally {
             decrypts.mockRestore();
         }
-    });
+    }, REAL_CRYPTO_TIMEOUT_MS);
 });
 
 describe('a Drive without real crypto', () => {
