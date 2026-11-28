@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chmod as chmodAsync, rm as rmAsync } from 'node:fs/promises';
@@ -15,6 +15,7 @@ import { acquireStateLock } from './session/lock.ts';
 import { FakeDrive } from '../fake-drive/drive.ts';
 import { TEMPORARY_SUFFIX } from './migrate.ts';
 import { KEY_CACHE_FILE_NAME } from './proton/key-cache.ts';
+import { SERVE_CREDENTIAL_FILE } from './credential-file.ts';
 import type { Keyring } from './proton/keyring.ts';
 
 const REV = 'b'.repeat(40);
@@ -186,7 +187,7 @@ describe('serve dispatch', () => {
         try {
             await signInThroughMain(stateDir, driveDir, stderrLines);
             const abort = new AbortController();
-            const serve = runCommand(['serve', '--state-dir', stateDir, '--fake-drive', driveDir, '--port', '0'], {}, CONSOLE_OUTPUT_QUIET, abort.signal);
+            const serve = runCommand(['serve', '--state-dir', stateDir, '--fake-drive', driveDir, '--port', '0', '--no-credential'], {}, CONSOLE_OUTPUT_QUIET, abort.signal);
             const servingLine = await waitFor(stderrLines, 'Serving Proton Drive');
             expect(servingLine).toBeString();
             const url = servingLine!.match(/https?:\/\/\S+/)![0];
@@ -207,7 +208,7 @@ describe('serve dispatch', () => {
 
 describe('serve --credential-file', () => {
     test('HELP names the option and says the token never goes on the command line', () => {
-        expect(HELP).toContain('serve [--host 127.0.0.1] [--port 7395] [--credential-file PATH]');
+        expect(HELP).toContain('serve [--host 127.0.0.1] [--port 7395] [--credential-file PATH | --no-credential]');
         expect(HELP).toContain('--credential-file PATH');
         expect(HELP).toContain('Authorization: Bearer');
     });
@@ -280,6 +281,90 @@ describe('serve --credential-file', () => {
             }
         });
     }
+});
+
+describe('serve without --credential-file (#184)', () => {
+    /** Signs in, runs `serve ARGS` on the fake drive, hands `use` its URL, then stops it. */
+    async function withServe(extra: string[], use: (url: string, stateDir: string, stderr: string[]) => Promise<void>): Promise<number> {
+        const stateDir = mkdtempSync(join(tmpdir(), 'pdm-main-default-cred-state-XXXXXX'));
+        const driveDir = mkdtempSync(join(tmpdir(), 'pdm-main-default-cred-drive-XXXXXX'));
+        const stderrLines: string[] = [];
+        const realWrite = process.stderr.write;
+        process.stderr.write = ((chunk: string | Uint8Array) => {
+            stderrLines.push(String(chunk));
+            return realWrite.call(process.stderr, chunk);
+        }) as typeof process.stderr.write;
+        try {
+            await signInThroughMain(stateDir, driveDir, stderrLines);
+            const abort = new AbortController();
+            const serve = runCommand(['serve', '--state-dir', stateDir, '--fake-drive', driveDir, '--port', '0', ...extra], {}, CONSOLE_OUTPUT_QUIET, abort.signal);
+            const servingLine = await waitFor(stderrLines, 'Serving Proton Drive');
+            expect(servingLine).toBeString();
+            await use(servingLine!.match(/https?:\/\/\S+/)![0], stateDir, stderrLines);
+            abort.abort();
+            return (await serve).code;
+        } finally {
+            process.stderr.write = realWrite;
+            for (const dir of [stateDir, driveDir]) {
+                await chmodAsync(dir, 0o700).catch(() => {});
+                await rmAsync(dir, { recursive: true, force: true });
+            }
+        }
+    }
+
+    const statusWith = async (url: string, authorization?: string) =>
+        (await fetch(url, { method: 'PROPFIND', headers: { Depth: '0', Host: 'localhost', ...(authorization ? { Authorization: authorization } : {}) } })).status;
+
+    test('another local program that names localhost gets 401, not the Drive', async () => {
+        const code = await withServe([], async (url) => {
+            expect(await statusWith(url)).toBe(401);
+        });
+        expect(code).toBe(0);
+    });
+
+    test('the serve makes a credential file only the user can read in the state folder, and answers a client that sends it', async () => {
+        const code = await withServe([], async (url, stateDir, stderr) => {
+            const path = join(stateDir, SERVE_CREDENTIAL_FILE);
+            expect(stderr.join('')).toContain(`A client must send the credential in ${path} as "Authorization: Bearer CREDENTIAL".`);
+            expect(statSync(path).mode & 0o777).toBe(0o600);
+            const credential = readFileSync(path, 'utf8').trim();
+            expect(credential.length).toBeGreaterThanOrEqual(43);
+            expect(await statusWith(url, `Bearer ${credential}`)).toBe(207);
+        });
+        expect(code).toBe(0);
+    });
+
+    test('--no-credential on loopback answers a request without a credential', async () => {
+        const code = await withServe(['--no-credential'], async (url, stateDir) => {
+            expect(await statusWith(url)).toBe(207);
+            expect(existsSync(join(stateDir, SERVE_CREDENTIAL_FILE))).toBe(false);
+        });
+        expect(code).toBe(0);
+    });
+
+    test('--no-credential with --credential-file is a usage error', async () => {
+        const answer = await runCommand(['serve', '--no-credential', '--credential-file', '/nonexistent', '--state-dir', mkdtempSync(join(tmpdir(), 'pdm-main-nocred-XXXXXX'))], {});
+        expect(answer.code).toBe(2);
+        expect(answer.stderr).toContain('--no-credential');
+    });
+
+    test('--no-credential with a --host that is not loopback exits 2 before the serve takes the state lock', async () => {
+        const stateDir = mkdtempSync(join(tmpdir(), 'pdm-main-nocred-host-XXXXXX'));
+        const release = await acquireStateLock(stateDir);
+        try {
+            const answer = await runCommand(['serve', '--no-credential', '--host', '0.0.0.0', '--port', '0', '--state-dir', stateDir], {});
+            expect(answer.code).toBe(2);
+            expect(answer.stderr).toContain('0.0.0.0');
+        } finally {
+            await release();
+            await rmAsync(stateDir, { recursive: true, force: true });
+        }
+    });
+
+    test('HELP names --no-credential', () => {
+        expect(HELP).toContain('[--credential-file PATH | --no-credential]');
+        expect(HELP).toContain('  --no-credential   ');
+    });
 });
 
 describe('mount dispatch', () => {

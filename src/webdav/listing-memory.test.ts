@@ -105,10 +105,10 @@ beforeAll(async () => {
     const driveDir = scratch('drive');
     await signIn(stateDir, driveDir);
     await seedBigFolder(driveDir);
-    // Its own process, so that its memory is the serve's alone.
+    // Its own process, so that its memory is the serve's alone. It measures memory, not access, so it runs on loopback without a credential.
     const port = 20_000 + Math.floor(Math.random() * 20_000);
     serve = Bun.spawn(
-        [process.execPath, join(import.meta.dir, '../main.ts'), 'serve', '--state-dir', stateDir, '--fake-drive', driveDir, '--port', String(port), '--log-level', 'error'],
+        [process.execPath, join(import.meta.dir, '../main.ts'), 'serve', '--state-dir', stateDir, '--fake-drive', driveDir, '--port', String(port), '--log-level', 'error', '--no-credential'],
         { stdout: 'ignore', stderr: 'pipe' },
     );
     base = `http://127.0.0.1:${port}`;

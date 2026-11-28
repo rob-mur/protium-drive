@@ -5,6 +5,7 @@
 //
 // The prototype on branch prototype/webdav-mount (7bff71f) is the behaviour
 // reference, and it never merges to main.
+import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { VERSION as SDK_VERSION } from '@protontech/drive-sdk';
@@ -20,8 +21,8 @@ import { migrateNodeKeysCommand } from './migrate.ts';
 import { removeKeyCache } from './proton/key-cache.ts';
 import { systemKeyring, type Keyring } from './proton/keyring.ts';
 import { cacheSettings, DEFAULT_CACHE, mountCommand, mountDeps } from './mount.ts';
-import { serveCommand, DEFAULT_HOST, DEFAULT_PORT } from './serve.ts';
-import { readCredentialFile } from './credential-file.ts';
+import { serveCommand, isLoopback, DEFAULT_HOST, DEFAULT_PORT, NO_CREDENTIAL_OFF_LOOPBACK } from './serve.ts';
+import { makeOrReadCredentialFile, readCredentialFile, SERVE_CREDENTIAL_FILE } from './credential-file.ts';
 import { appVersion, buildIdentity, buildRevision } from './version.ts';
 
 export { THIRD_PARTY_NOTICE };
@@ -33,8 +34,8 @@ Usage:
   protium-drive auth login [--state-dir DIR] [--fake-drive DIR]
   protium-drive auth status [--state-dir DIR]
   protium-drive auth logout [--state-dir DIR]
-  protium-drive serve [--host 127.0.0.1] [--port ${DEFAULT_PORT}] [--credential-file PATH] [--root PATH]
-                [--state-dir DIR] [--fake-drive DIR]
+  protium-drive serve [--host 127.0.0.1] [--port ${DEFAULT_PORT}] [--credential-file PATH | --no-credential]
+                [--root PATH] [--state-dir DIR] [--fake-drive DIR]
   protium-drive mount MOUNTPOINT [--dir-cache-time DURATION] [--vfs-cache-max-size SIZE] [--cache-dir DIR]
                 [--host 127.0.0.1] [--port ${DEFAULT_PORT}] [--root PATH] [--state-dir DIR] [--fake-drive DIR]
   protium-drive migrate-node-keys FOLDER [--dry-run] [--state-dir DIR] [--fake-drive DIR]
@@ -49,9 +50,8 @@ Options:
                     Default: $XDG_STATE_HOME/proton-drive-mount (~/.local/state/proton-drive-mount).
   --fake-drive DIR  Use the fake drive kept in DIR instead of Proton. Nothing reaches Proton.
   --host HOST       Address for serve to listen on. Default: ${DEFAULT_HOST}. The serve answers only
-                    requests that name localhost, 127.0.0.1, ::1 or HOST. Without
-                    --credential-file, serve has no password, so keep it on loopback; mount gives
-                    rclone a fresh credential each run and refuses every request without it.
+                    requests that name localhost, 127.0.0.1, ::1 or HOST, and that carry its
+                    credential. mount gives rclone a fresh credential each run.
   --port PORT       Port for serve to listen on. Default: ${DEFAULT_PORT}.
   --credential-file PATH
                     serve refuses (401) every request that does not carry
@@ -59,6 +59,12 @@ Options:
                     whitespace around it trimmed. Give it on a computer that other users share.
                     The token stays off the command line. serve exits 1 when PATH is missing,
                     empty, or open to group or other (chmod 600 PATH). mount ignores it.
+                    Default: ${SERVE_CREDENTIAL_FILE} in the state folder. serve makes that file,
+                    with a new random token and mode 0600, when it does not exist.
+  --no-credential   serve answers every request that names a loopback address, with no
+                    credential. Any program or user on this computer can then use your Drive.
+                    serve refuses it (exit 2) with --credential-file or a --host that is not
+                    loopback. mount ignores it.
   MOUNTPOINT        mount runs the serve and rclone mount, with the tested settings, and mounts
                     the Drive there. SIGINT or SIGTERM stops both and unmounts. mount creates
                     a MOUNTPOINT that does not exist and unmounts one a killed mount left. It
@@ -218,6 +224,7 @@ export async function runCommand(argv: string[], env: NodeJS.ProcessEnv = proces
             'vfs-cache-max-size': { type: 'string' },
             'cache-dir': { type: 'string' },
             'credential-file': { type: 'string' },
+            'no-credential': { type: 'boolean' },
             'dry-run': { type: 'boolean' },
             'log-level': { type: 'string' },
             help: { type: 'boolean', short: 'h' },
@@ -274,23 +281,36 @@ export async function runCommand(argv: string[], env: NodeJS.ProcessEnv = proces
         if (!Number.isInteger(port) || port < 0 || port > 65535) {
             return { code: 2, stdout: '', stderr: `Bad --port ${values.port}\n` };
         }
+        const stateDir = resolveStateDir(values['state-dir'], env);
+        const host = values.host ?? DEFAULT_HOST;
         let credential: string | undefined;
-        if (values['credential-file'] !== undefined) {
+        let credentialFile: string | undefined;
+        if (values['no-credential']) {
+            if (values['credential-file'] !== undefined) {
+                return { code: 2, stdout: '', stderr: 'Give --credential-file or --no-credential, not both.\n' };
+            }
+            if (!isLoopback(host)) {
+                return { code: 2, stdout: '', stderr: NO_CREDENTIAL_OFF_LOOPBACK(host) };
+            }
+        } else {
+            credentialFile = values['credential-file'] ?? join(stateDir, SERVE_CREDENTIAL_FILE);
             try {
-                credential = readCredentialFile(values['credential-file']);
+                credential =
+                    values['credential-file'] !== undefined ? readCredentialFile(credentialFile) : makeOrReadCredentialFile(credentialFile);
             } catch (error: unknown) {
                 return { code: 1, stdout: '', stderr: `${(error as Error).message}\n` };
             }
         }
         const code = await serveCommand({
-            stateDir: resolveStateDir(values['state-dir'], env),
-            host: values.host ?? DEFAULT_HOST,
+            stateDir,
+            host,
             port,
             logger: createLogger(level),
             fakeDriveDir: values['fake-drive'],
             root: values.root,
             signal,
             credential,
+            credentialFile,
         });
         return { code, stdout: '', stderr: '' };
     }
