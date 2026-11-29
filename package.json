@@ -16,8 +16,8 @@
         "build": "bun build src/main.ts src/proton/crypto-worker.ts --compile --outfile dist/protium-drive"
     },
     "dependencies": {
-        "@protontech/crypto": "2.0.0",
-        "@protontech/drive-sdk": "0.23.0",
+        "@protontech/crypto": "2.2.0",
+        "@protontech/drive-sdk": "0.24.0",
         "ky": "^1.14.3"
     },
     "devDependencies": {
@@ -27,7 +27,7 @@
         "typescript": "^5.9.3"
     },
     "patchedDependencies": {
-        "@protontech/crypto@2.0.0": "patches/@protontech%2Fcrypto@2.0.0.patch",
-        "@protontech/drive-sdk@0.23.0": "patches/@protontech%2Fdrive-sdk@0.23.0.patch"
+        "@protontech/crypto@2.2.0": "patches/@protontech%2Fcrypto@2.2.0.patch",
+        "@protontech/drive-sdk@0.24.0": "patches/@protontech%2Fdrive-sdk@0.24.0.patch"
     }
 }

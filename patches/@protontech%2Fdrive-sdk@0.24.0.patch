@@ -1,5 +1,5 @@
 diff --git a/dist/interface/nodes.d.ts b/dist/interface/nodes.d.ts
-index 83ce8296d9658c5b6b4eb0a345429389ba5dc872..8486e32af4ef99c2a47dcb5b8dbd0b82765b8e65 100644
+index 83418f9..647e70d 100644
 --- a/dist/interface/nodes.d.ts
 +++ b/dist/interface/nodes.d.ts
 @@ -110,6 +110,13 @@ export type NodeEntity = {
@@ -17,7 +17,7 @@ index 83ce8296d9658c5b6b4eb0a345429389ba5dc872..8486e32af4ef99c2a47dcb5b8dbd0b82
       * If the error is not related to any specific field, it is set here.
       *
 diff --git a/dist/internal/download/fileDownloader.js b/dist/internal/download/fileDownloader.js
-index b14fb6b79f0da15252dc00f7f09abbe82d9e9b1f..4c0aacf32d1de1c619d5cad9e932d7cdf925c266 100644
+index 050e308..54631d2 100644
 --- a/dist/internal/download/fileDownloader.js
 +++ b/dist/internal/download/fileDownloader.js
 @@ -42,6 +42,17 @@ export class FileDownloader {
@@ -38,7 +38,7 @@ index b14fb6b79f0da15252dc00f7f09abbe82d9e9b1f..4c0aacf32d1de1c619d5cad9e932d7cd
          this.controller = new DownloadController(this.signal);
      }
      getClaimedSizeInBytes() {
-@@ -146,7 +157,14 @@ export class FileDownloader {
+@@ -148,7 +159,14 @@ export class FileDownloader {
      async internalDownloadToStream(stream, onProgress) {
          let ignoreIntegrityErrors = arguments.length > 2 && arguments[2] !== void 0 ? arguments[2] : false;
          const writer = stream.getWriter();
@@ -55,7 +55,7 @@ index b14fb6b79f0da15252dc00f7f09abbe82d9e9b1f..4c0aacf32d1de1c619d5cad9e932d7cd
          // point the download failed.
          let fileProgress = 0;
 diff --git a/dist/internal/nodes/cryptoService.js b/dist/internal/nodes/cryptoService.js
-index 54df77eed7a920f33614dd8cadd0a318519426d8..66ba31ebe44b84dc2e9585556481cea7fdfe97bd 100644
+index 1dadf67..e8ee279 100644
 --- a/dist/internal/nodes/cryptoService.js
 +++ b/dist/internal/nodes/cryptoService.js
 @@ -34,7 +34,10 @@ import { splitNodeUid } from '../uids';
@@ -71,7 +71,7 @@ index 54df77eed7a920f33614dd8cadd0a318519426d8..66ba31ebe44b84dc2e9585556481cea7
          const signatureEmailKeys = node.encryptedCrypto.signatureEmail ? await this.account.getPublicKeys(node.encryptedCrypto.signatureEmail) : [];
          // Parent key is node or share key. Anonymous files are signed with
 diff --git a/dist/transformers.js b/dist/transformers.js
-index 479f2cc38529c28ed20016d7812c3deaade34249..12f893e01e6d7163c56da2208d3930d326e89d63 100644
+index 479f2cc..12f893e 100644
 --- a/dist/transformers.js
 +++ b/dist/transformers.js
 @@ -56,7 +56,9 @@ export function convertInternalNode(node) {
