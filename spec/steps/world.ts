@@ -13,7 +13,7 @@
 import { answersHttp, freePort, poll } from "@cd-pipeline/support";
 import { After, type IWorldOptions, setDefaultTimeout, setWorldConstructor, World } from "@cucumber/cucumber";
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -140,6 +140,12 @@ export class DriveWorld extends World {
   noCredential = false;
   /** The user cannot write to the serve's state folder once they have signed in. */
   stateReadOnly = false;
+  /**
+   * An open handle on the state folder after it was removed, for a scenario where the user cannot
+   * write to it: nothing can be made in a removed folder, even by root, which a folder mode does
+   * not stop. The serve reaches the folder through the handle.
+   */
+  private removedState?: number;
   /**
    * The credential a serve without a credential file made in its state folder, as the user read
    * it the first time; a restarted serve must take the same one.
@@ -372,9 +378,10 @@ export class DriveWorld extends World {
     if (this.stateReadOnly) {
       try {
         mkdirSync(this.dirs.state, { recursive: true, mode: 0o700 });
-        chmodSync(this.dirs.state, 0o500);
+        this.removedState = openSync(this.dirs.state, "r");
+        rmSync(this.dirs.state, { recursive: true });
       } catch (error: unknown) {
-        this.trouble(`the state folder could not be made read-only: ${String(error)}`);
+        this.trouble(`the state folder could not be made one nothing can be written to: ${String(error)}`);
       }
     }
   }
@@ -427,7 +434,7 @@ export class DriveWorld extends World {
       "--port",
       String(port),
       "--state-dir",
-      this.dirs.state,
+      this.removedState === undefined ? this.dirs.state : `/proc/${process.pid}/fd/${this.removedState}`,
       "--fake-drive",
       this.dirs.drive,
       ...(this.host ? ["--host", this.host] : []),
@@ -997,7 +1004,7 @@ export class DriveWorld extends World {
     await Promise.all(this.processes.map((running) => running.stop()));
     if (!this.scratch) return;
     const { root, mountpoint } = this.scratch;
-    if (this.stateReadOnly && existsSync(this.dirs.state)) chmodSync(this.dirs.state, 0o700);
+    if (this.removedState !== undefined) closeSync(this.removedState);
     if (isMounted(mountpoint)) await unmount(mountpoint);
     // Never remove through a mount that is still there.
     if (isMounted(mountpoint)) {
