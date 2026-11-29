@@ -20,6 +20,11 @@
       "groupName": "proton sdk"
     },
     {
+      "description": "Keep ky below 2: the vendored Proton SDK pins ky ^1, and its hooks break under the ky 2 hook signature.",
+      "matchDepNames": ["ky"],
+      "allowedVersions": "<2"
+    },
+    {
       "description": "Copy vendor/ again from the new tag. Only this dep runs it, so the bun deps keep the preset's cd-update-patches.",
       "matchDepNames": ["proton-sdk-vendor"],
       "postUpgradeTasks": {
