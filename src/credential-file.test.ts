@@ -1,10 +1,10 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 
-import { readCredentialFile } from './credential-file.ts';
+import { makeOrReadCredentialFile, readCredentialFile } from './credential-file.ts';
 
 let dir: string;
 
@@ -78,5 +78,45 @@ describe('readCredentialFile', () => {
         expect(() => readCredentialFile(link)).toThrow('has mode 0644');
         chmodSync(target, 0o600);
         expect(readCredentialFile(link)).toBe('token');
+    });
+});
+
+describe('makeOrReadCredentialFile', () => {
+    test('makes a random credential in a file with mode 0600 in a new folder with mode 0700, and leaves no draft', () => {
+        const folder = join(dir, 'state');
+        const path = join(folder, 'serve-credential');
+        const credential = makeOrReadCredentialFile(path);
+        expect(credential).toMatch(/^[A-Za-z0-9_-]{43}$/);
+        expect(readFileSync(path, 'utf8').trim()).toBe(credential);
+        expect(statSync(path).mode & 0o777).toBe(0o600);
+        expect(statSync(folder).mode & 0o777).toBe(0o700);
+        expect(readdirSync(folder)).toEqual(['serve-credential']);
+    });
+
+    test('keeps the credential across runs', () => {
+        const path = join(dir, 'serve-credential');
+        const first = makeOrReadCredentialFile(path);
+        expect(makeOrReadCredentialFile(path)).toBe(first);
+    });
+
+    test('reads a file the user wrote, and makes each new file with its own credential', () => {
+        expect(makeOrReadCredentialFile(credentialFile('the-users-token\n'))).toBe('the-users-token');
+        expect(makeOrReadCredentialFile(join(dir, 'a'))).not.toBe(makeOrReadCredentialFile(join(dir, 'b')));
+    });
+
+    test('refuses a file there that group or other can use, as readCredentialFile does', () => {
+        const path = credentialFile('token', 0o644);
+        expect(() => makeOrReadCredentialFile(path)).toThrow('has mode 0644');
+    });
+
+    test('says why when it cannot make the file', () => {
+        const folder = join(dir, 'locked');
+        makeOrReadCredentialFile(join(folder, 'x'));
+        chmodSync(folder, 0o500);
+        try {
+            expect(() => makeOrReadCredentialFile(join(folder, 'serve-credential'))).toThrow(`The credential file ${join(folder, 'serve-credential')} cannot be made`);
+        } finally {
+            chmodSync(folder, 0o700);
+        }
     });
 });

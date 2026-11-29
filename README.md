@@ -103,7 +103,8 @@ the Drive. Before you stop the mount, wait for `0 uploads pending`.
 An upload that moves no bytes for 4 minutes fails with 504, and rclone tries it again. An
 upload that waits behind other uploads fails only when none of them moves for 4 minutes. If
 you run `serve` with your own rclone, give rclone `--timeout 1h`, as `mount` does. Then rclone
-does not end a slow upload before the serve answers.
+does not end a slow upload before the serve answers. Give rclone the serve's token too, as
+`bearer_token` (see [Security model](#security-model)).
 
 ## Cache settings
 
@@ -248,14 +249,20 @@ systemctl --user restart protium-drive
 - `mount` makes a new credential each run and gives it to rclone in rclone's environment, never
   on a command line. The port refuses every request without it, so another program or user on
   the computer cannot use the mount's port.
-- A standalone `serve` has no password by default; only the address checks protect it. On a
-  computer that other users share, give it `--credential-file PATH`, or use `mount`. With that
-  option, the serve refuses (401) every request that does not carry
-  `Authorization: Bearer TOKEN`. TOKEN is the content of the file, with the whitespace around it
+- A standalone `serve` refuses (401) every request that does not carry
+  `Authorization: Bearer TOKEN`. By default TOKEN is the content of `serve-credential` in the
+  state folder. The first `serve` makes that file with a new random token and mode 0600, and
+  later runs use the same token. The serve logs the path of the file when it starts. Give your
+  WebDAV client the same token, for example rclone's `bearer_token`. To use a token of your own,
+  give `--credential-file PATH`: TOKEN is the content of the file, with the whitespace around it
   trimmed. The token never goes on the command line, where other users can read it with `ps`.
   The serve does not start (exit 1) if the file is missing or empty, or if group or other can
-  use it. Make the file with `chmod 600`, and give your WebDAV client the same token, for
-  example rclone's `bearer_token`. `mount` ignores this option.
+  use it. Make the file with `chmod 600`. `mount` ignores this option.
+- `serve --no-credential` answers every request that names a loopback address, with no token.
+  Then any program or user on the computer can use your Drive through the port. The serve
+  refuses (exit 2) `--no-credential` together with `--credential-file`, or with a `--host` that
+  is not loopback. With another `--host`, the token and your files cross the network without
+  encryption, and the serve logs a warning.
 - The session file `session.json` has mode 0600, in a state folder with mode 0700. Only you can
   read it. It holds the refresh token and the key password, so anyone who can read it has full
   access to your Proton account.

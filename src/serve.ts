@@ -24,7 +24,10 @@ export const NOT_SIGNED_IN = 'Not signed in to Proton. Run "protium-drive auth l
 export const REFUSED_SESSION = (rejectedAt: string) =>
     `Proton refused the stored session at ${rejectedAt}. Run "protium-drive auth login" again.`;
 export const LOOPBACK_WARNING = (host: string) =>
-    `Listening on ${host}: anyone who can reach it gets full access to your Drive. Prefer 127.0.0.1.`;
+    `Listening on ${host}: the credential and your files cross the network unencrypted. Prefer 127.0.0.1.`;
+export const NO_CREDENTIAL_OFF_LOOPBACK = (host: string) =>
+    `--no-credential is for a serve on loopback only: on ${host}, anyone who can reach the port would get full access to your Drive. Drop --no-credential or listen on 127.0.0.1.\n`;
+export const CREDENTIAL_NOTICE = (path: string) => `A client must send the credential in ${path} as "Authorization: Bearer CREDENTIAL".`;
 
 export type ServeOptions = {
     stateDir: string;
@@ -39,10 +42,13 @@ export type ServeOptions = {
     signal?: AbortSignal;
     /**
      * A secret every request must carry as `Authorization: Bearer`. The mount sets a fresh one
-     * each run and hands it to rclone; a standalone serve takes it from `--credential-file`, and
-     * without one relies on the Host check alone.
+     * each run and hands it to rclone; a standalone serve takes it from `--credential-file` or the
+     * file it makes in the state folder. Unset (`--no-credential`), only the Host check guards the
+     * port, so the caller must keep `host` on loopback.
      */
     credential?: string;
+    /** The file a standalone serve read `credential` from, named in a log line for the user. */
+    credentialFile?: string;
     /** Called once the server listens, with the URL it answers on. */
     onListening?: (url: URL) => void;
 };
@@ -111,6 +117,9 @@ export async function serveCommand(options: ServeOptions): Promise<number> {
                 clearTimeout: connection.clock?.clearTimeout.bind(connection.clock),
             });
             saver.start();
+            if (options.credentialFile) {
+                logger.info(CREDENTIAL_NOTICE(options.credentialFile));
+            }
             logger.info(`Serving Proton Drive ${options.root ? `folder /${options.root}` : 'My files'} at ${server.url.href}`);
             options.onListening?.(server.url);
             const ended = await Promise.race([waitUntil(signal).then(() => 'signal' as const), refused]);

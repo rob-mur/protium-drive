@@ -1,4 +1,9 @@
-import { closeSync, constants, fstatSync, openSync, readFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { closeSync, constants, fstatSync, linkSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+
+/** The credential file a serve without --credential-file makes in its state folder. */
+export const SERVE_CREDENTIAL_FILE = 'serve-credential';
 
 /**
  * Reads the credential a standalone serve demands (`serve --credential-file PATH`): the whole
@@ -35,6 +40,29 @@ export function readCredentialFile(path: string): string {
     } finally {
         closeSync(fd);
     }
+}
+
+/**
+ * The credential in `path`, made first when no file is there: 32 random bytes, base64url, in a
+ * file with mode 0600 (and its folder with mode 0700 when it is new). The file is written in full
+ * under another name and linked into place, so a second serve never reads it half written. A file
+ * already there is kept and read as `readCredentialFile` reads it.
+ */
+export function makeOrReadCredentialFile(path: string): string {
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    const draft = `${path}.${process.pid}.new`;
+    rmSync(draft, { force: true });
+    try {
+        writeFileSync(draft, `${randomBytes(32).toString('base64url')}\n`, { mode: 0o600, flag: 'wx' });
+        linkSync(draft, path);
+    } catch (error: unknown) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
+            throw new Error(`The credential file ${path} cannot be made: ${reason(error)}`);
+        }
+    } finally {
+        rmSync(draft, { force: true });
+    }
+    return readCredentialFile(path);
 }
 
 function reason(error: unknown): string {

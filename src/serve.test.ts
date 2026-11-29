@@ -149,15 +149,15 @@ describe('serveCommand', () => {
         expect(requestLines.some((line) => line.startsWith('PROPFIND /nope -> 404'))).toBeTrue();
     });
 
-    test('warns when the host is not loopback: no authentication of its own', async () => {
+    test('warns when the host is not loopback: the traffic is not encrypted', async () => {
         const stateDir = scratch('state');
         const driveDir = scratch('drive');
         await signIn(stateDir, driveDir);
         const abort = new AbortController();
         const warns: string[] = [];
         const logger = { ...QUIET, warn: (line: string) => warns.push(line) };
-        const serving = serveCommand({ stateDir, host: '0.0.0.0', port: 0, logger, fakeDriveDir: driveDir, signal: abort.signal });
-        await waitFor(warns, 'anyone who can reach it');
+        const serving = serveCommand({ stateDir, host: '0.0.0.0', port: 0, logger, fakeDriveDir: driveDir, signal: abort.signal, credential: 'a-credential' });
+        await waitFor(warns, 'unencrypted');
         abort.abort();
         expect(await serving).toBe(0);
         expect(warns).toContain(LOOPBACK_WARNING('0.0.0.0'));
