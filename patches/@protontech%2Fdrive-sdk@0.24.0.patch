@@ -17,10 +17,30 @@ index 83418f9..647e70d 100644
       * If the error is not related to any specific field, it is set here.
       *
 diff --git a/dist/internal/download/fileDownloader.js b/dist/internal/download/fileDownloader.js
-index 050e308..54631d2 100644
+index 050e308..af545ec 100644
 --- a/dist/internal/download/fileDownloader.js
 +++ b/dist/internal/download/fileDownloader.js
-@@ -42,6 +42,17 @@ export class FileDownloader {
+@@ -11,6 +11,11 @@ import { BufferedSeekableStream } from './seekableStream';
+  * for a single file. This is to prevent downloading too many blocks
+  * at the same time and running out of memory.
+  */ const MAX_DOWNLOAD_BLOCK_SIZE = 10;
++// proton-drive-mount patch (drop once https://github.com/ProtonDriveApps/sdk/issues/88 lands): the block
++// hashes of recent revisions whose manifest signature verified, by revision uid. A revision never
++// changes, so every read of it can check its blocks against the list without fetching it again.
++const MAX_VERIFIED_REVISIONS = 64;
++const verifiedRevisions = new Map();
+ export class FileDownloader {
+     telemetry;
+     apiService;
+@@ -24,6 +29,7 @@ export class FileDownloader {
+     controller;
+     nextBlockIndex = 1;
+     ongoingDownloads = new Map();
++    verifiedBlockHashes;
+     constructor(telemetry, apiService, cryptoService, nodeKey, revision, signal, onFinish, ignoreManifestVerification = false){
+         this.telemetry = telemetry;
+         this.apiService = apiService;
+@@ -42,14 +48,26 @@ export class FileDownloader {
          this.signal = signal;
          this.onFinish = onFinish;
          this.ignoreManifestVerification = ignoreManifestVerification;
@@ -38,7 +58,99 @@ index 050e308..54631d2 100644
          this.controller = new DownloadController(this.signal);
      }
      getClaimedSizeInBytes() {
-@@ -148,7 +159,14 @@ export class FileDownloader {
+         return this.revision.claimedSize;
+     }
+     getSeekableStream() {
+-        // The stream does not verify the authenticity of the content: the manifest signature is never checked because
+-        // the stream does not download every block, so the content author is not verified, unlike `downloadToStream`.
++        // proton-drive-mount patch (drop once https://github.com/ProtonDriveApps/sdk/issues/88 lands): the stream
++        // verifies the manifest signature over the revision's block list, then checks each block it
++        // downloads against the signed hash for its index (see downloadDataFromPosition).
+         let position = 0;
+         let cryptoKeys;
+         const logger = new LoggerWithPrefix(this.logger, `seekable stream`);
+@@ -113,6 +131,60 @@ export class FileDownloader {
+         });
+         return stream;
+     }
++    // proton-drive-mount patch (drop once https://github.com/ProtonDriveApps/sdk/issues/88 lands): lists
++    // every block hash of the revision and verifies the manifest signature over them once, so each
++    // block can be checked against the signed hash for its index before any of it is used.
++    // Resolves to a map from block index to base64 hash; throws SignatureVerificationError.
++    getVerifiedBlockHashes() {
++        this.verifiedBlockHashes ??= this.listVerifiedBlockHashes().catch((error)=>{
++            this.verifiedBlockHashes = undefined;
++            throw error;
++        });
++        return this.verifiedBlockHashes;
++    }
++    async listVerifiedBlockHashes() {
++        const uid = this.revision.uid;
++        const cached = verifiedRevisions.get(uid);
++        if (cached && !this.ignoreManifestVerification) {
++            verifiedRevisions.delete(uid);
++            verifiedRevisions.set(uid, cached);
++            return cached;
++        }
++        const allBlockHashes = [];
++        const blockHashes = new Map();
++        let armoredManifestSignature;
++        for await (const blockMetadata of this.apiService.iterateRevisionBlocks(uid, this.signal)){
++            if (blockMetadata.type === 'manifestSignature') {
++                armoredManifestSignature = blockMetadata.armoredManifestSignature;
++                continue;
++            }
++            allBlockHashes.push(Uint8Array.fromBase64(blockMetadata.base64sha256Hash));
++            if (blockMetadata.type !== 'thumbnail') {
++                blockHashes.set(blockMetadata.index, blockMetadata.base64sha256Hash);
++            }
++        }
++        if (this.ignoreManifestVerification) {
++            return blockHashes;
++        }
++        await this.cryptoService.verifyManifest(this.revision, this.nodeKey.key, allBlockHashes, armoredManifestSignature);
++        verifiedRevisions.set(uid, blockHashes);
++        if (verifiedRevisions.size > MAX_VERIFIED_REVISIONS) {
++            verifiedRevisions.delete(verifiedRevisions.keys().next().value);
++        }
++        return blockHashes;
++    }
++    async withVerifiedHash(blockMetadata) {
++        const base64sha256Hash = (await this.getVerifiedBlockHashes()).get(blockMetadata.index);
++        if (!base64sha256Hash) {
++            throw new IntegrityError(c('Error').t`Part of the file is not in its signed block list`, {
++                blockIndex: blockMetadata.index
++            });
++        }
++        return {
++            ...blockMetadata,
++            base64sha256Hash
++        };
++    }
+     async downloadDataFromPosition(claimedBlockSizes, position, cryptoKeys) {
+         const { value, done } = getBlockIndex(claimedBlockSizes, position);
+         if (done) {
+@@ -121,10 +193,17 @@ export class FileDownloader {
+         this.logger.info(`Downloading data from block ${value.blockIndex} at offset ${value.blockOffset}`);
+         try {
+             const { blockIndex, blockOffset } = value;
+-            const blockMetadata = await this.apiService.getRevisionBlockToken(this.revision.uid, blockIndex, this.signal);
+-            const blockData = await this.downloadBlockData(blockMetadata, true, cryptoKeys);
++            // proton-drive-mount patch (drop once https://github.com/ProtonDriveApps/sdk/issues/88 lands): check the
++            // block against the signed hash for its index, not the hash that comes with its token.
++            const blockMetadata = await this.withVerifiedHash(await this.apiService.getRevisionBlockToken(this.revision.uid, blockIndex, this.signal));
++            const blockData = await this.downloadBlockData(blockMetadata, false, cryptoKeys);
+             return blockData.slice(blockOffset);
+         } catch (error) {
++            if (error instanceof SignatureVerificationError) {
++                return new IntegrityError(error.message, error.debug, {
++                    cause: error
++                });
++            }
+             return error instanceof Error ? error : new Error(`Unknown error: ${error}`, {
+                 cause: error
+             });
+@@ -148,7 +227,14 @@ export class FileDownloader {
      async internalDownloadToStream(stream, onProgress) {
          let ignoreIntegrityErrors = arguments.length > 2 && arguments[2] !== void 0 ? arguments[2] : false;
          const writer = stream.getWriter();
@@ -54,6 +166,45 @@ index 050e308..54631d2 100644
          // File progress is tracked for telemetry - to track at what
          // point the download failed.
          let fileProgress = 0;
+@@ -158,7 +244,13 @@ export class FileDownloader {
+         let armoredManifestSignature;
+         try {
+             this.logger.info(`Starting download`);
+-            for await (const blockMetadata of this.apiService.iterateRevisionBlocks(this.revision.uid, this.signal)){
++            // proton-drive-mount patch (drop once https://github.com/ProtonDriveApps/sdk/issues/88 lands): verify the
++            // manifest before the first block is written, not only after the last one.
++            const verifyBlocks = !ignoreIntegrityErrors && !this.ignoreManifestVerification;
++            if (verifyBlocks) {
++                await this.getVerifiedBlockHashes();
++            }
++            for await (let blockMetadata of this.apiService.iterateRevisionBlocks(this.revision.uid, this.signal)){
+                 if (blockMetadata.type === 'manifestSignature') {
+                     armoredManifestSignature = blockMetadata.armoredManifestSignature;
+                     continue;
+@@ -167,6 +259,9 @@ export class FileDownloader {
+                 if (blockMetadata.type === 'thumbnail') {
+                     continue;
+                 }
++                if (verifyBlocks) {
++                    blockMetadata = await this.withVerifiedHash(blockMetadata);
++                }
+                 await this.controller.waitWhilePaused();
+                 const downloadPromise = this.downloadBlock(blockMetadata, ignoreIntegrityErrors, cryptoKeys, (downloadedBytes)=>{
+                     fileProgress += downloadedBytes;
+@@ -258,7 +353,12 @@ export class FileDownloader {
+                 }
+                 if (error instanceof APIHTTPError && error.statusCode === HTTPErrorCode.NOT_FOUND) {
+                     logger.warn(`Token expired, fetching new token and retrying`);
+-                    blockMetadata = await this.apiService.getRevisionBlockToken(this.revision.uid, blockMetadata.index, this.signal);
++                    // proton-drive-mount patch (drop once https://github.com/ProtonDriveApps/sdk/issues/88 lands): keep the
++                    // hash the block was to be checked against; the new token's hash is unverified.
++                    blockMetadata = {
++                        ...await this.apiService.getRevisionBlockToken(this.revision.uid, blockMetadata.index, this.signal),
++                        base64sha256Hash: blockMetadata.base64sha256Hash
++                    };
+                     continue;
+                 }
+                 // Download can fail for various reasons, for example integrity
 diff --git a/dist/internal/nodes/cryptoService.js b/dist/internal/nodes/cryptoService.js
 index 1dadf67..e8ee279 100644
 --- a/dist/internal/nodes/cryptoService.js

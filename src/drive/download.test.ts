@@ -1,8 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import { AbortError, type FileDownloader } from '@protontech/drive-sdk';
+import { AbortError, type FileDownloader, IntegrityError } from '@protontech/drive-sdk';
+import { APIHTTPError, HTTPErrorCode } from '@protontech/drive-sdk/dist/internal/apiService/index.js';
+import { FileDownloader as SdkFileDownloader } from '@protontech/drive-sdk/dist/internal/download/fileDownloader.js';
+import { SignatureVerificationError } from '@protontech/drive-sdk/dist/internal/download/interface.js';
 
 import type { Entry } from './entry.ts';
-import { openDownload, primeStream, READ_AHEAD_CHUNK, READ_AHEAD_DEPTH, sliceStream } from './download.ts';
+import { type ByteRange, openDownload, primeStream, READ_AHEAD_CHUNK, READ_AHEAD_DEPTH, sliceStream } from './download.ts';
 import type { DriveSdk } from './sdk.ts';
 
 const QUIET = { debug() {}, info() {}, warn() {}, error() {} };
@@ -447,5 +450,166 @@ describe('openDownload', () => {
 
         for (const unlock of unlockAll) unlock();
         for (const read of await Promise.all(waiting)) expect(await readAll(read)).toEqual(bytes(10));
+    });
+});
+
+/**
+ * The real SDK `FileDownloader` behind `openDownload`, with a stub Drive server (#179). The
+ * uploader signs the manifest, the list of all block hashes; the server never holds that key. So a
+ * server can serve other blocks, or list other hashes, but cannot make a forged list verify.
+ * patches/@protontech%2Fdrive-sdk@0.24.0.patch checks every read path against the signed list.
+ */
+describe('openDownload with the SDK downloader and a hostile Drive (#179)', () => {
+    const BLOCK = READ_AHEAD_CHUNK;
+    const sha = async (data: Uint8Array) => new Uint8Array(await crypto.subtle.digest('SHA-256', data as Uint8Array<ArrayBuffer>)).toBase64();
+    let revisions = 0;
+
+    type Hostile = {
+        /** The manifest signature the server returns: `GOOD` verifies over the uploaded hashes. */
+        signature?: 'GOOD' | 'FORGED';
+        /** Block index (1-based) to the bytes the server serves for it instead of the uploaded ones. */
+        swap?: Record<number, Uint8Array>;
+        /** Also list the swapped blocks' hashes in the revision block list, not only in their tokens. */
+        listSwapped?: boolean;
+        /** Block indexes whose first download fails as an expired token. */
+        expireToken?: number[];
+    };
+
+    async function hostileDrive(hostile: Hostile = {}) {
+        const uploaded = [1, 2, 3].map((n) => new Uint8Array(BLOCK).fill(0x40 + n));
+        const uploadedHashes = await Promise.all(uploaded.map(sha));
+        const served = (index: number) => hostile.swap?.[index] ?? uploaded[index - 1]!;
+        const servedHashes = await Promise.all([1, 2, 3].map((index) => sha(served(index))));
+        const listed = hostile.listSwapped ? servedHashes : uploadedHashes;
+        const expired = new Set(hostile.expireToken ?? []);
+        const counts = { blockLists: 0, manifestChecks: 0 };
+        const revision = { uid: `revision-${++revisions}`, claimedSize: 3 * BLOCK, claimedBlockSizes: [BLOCK, BLOCK, BLOCK] };
+        const telemetry = { getLoggerForRevision: () => QUIET, downloadFinished() {}, downloadFailed() {} };
+        const block = (index: number, hash: string) => ({ type: 'block', index, bareUrl: `block-${index}`, token: `token-${index}`, base64sha256Hash: hash });
+        const api = {
+            async *iterateRevisionBlocks() {
+                counts.blockLists++;
+                yield { type: 'manifestSignature', armoredManifestSignature: hostile.signature ?? 'GOOD' };
+                for (let index = 1; index <= 3; index++) yield block(index, listed[index - 1]!);
+            },
+            // The token for one block comes with the hash of the bytes the server serves.
+            async getRevisionBlockToken(_revision: string, index: number) {
+                return block(index, servedHashes[index - 1]!);
+            },
+            async downloadBlock(bareUrl: string) {
+                const index = Number(bareUrl.slice('block-'.length));
+                if (expired.delete(index)) throw new APIHTTPError('expired', HTTPErrorCode.NOT_FOUND);
+                return served(index).slice();
+            },
+        };
+        const cryptoService = {
+            async getRevisionKeys() {
+                return {};
+            },
+            async verifyBlockIntegrity(encrypted: Uint8Array, hash: string) {
+                if ((await sha(encrypted)) !== hash) throw new IntegrityError('Part of the file appears to be corrupted');
+            },
+            async decryptBlock(encrypted: Uint8Array) {
+                return encrypted;
+            },
+            async verifyManifest(_revision: unknown, _key: unknown, hashes: Uint8Array[], signature?: string) {
+                counts.manifestChecks++;
+                const signed = uploadedHashes.join(',');
+                if (signature !== 'GOOD' || hashes.map((hash) => hash.toBase64()).join(',') !== signed) {
+                    throw new SignatureVerificationError('Cannot verify who uploaded this file', {});
+                }
+            },
+        };
+        const sdk = {
+            getNode: async (uid: string) => ({ uid }),
+            getFileDownloader: async (_uid: string, signal: AbortSignal) =>
+                new SdkFileDownloader(telemetry as never, api as never, cryptoService as never, { key: {} } as never, revision as never, signal),
+        } as unknown as DriveSdk;
+        const file = { ...fileEntry(3 * BLOCK), revisionUid: revision.uid };
+        return { sdk, file, uploaded, counts };
+    }
+
+    /** Reads `range` of `file` (or the whole file) and reports the bytes the client got before any error. */
+    async function read(drive: Awaited<ReturnType<typeof hostileDrive>>, range?: ByteRange) {
+        const got: Uint8Array[] = [];
+        try {
+            const stream = await openDownload(drive.sdk, drive.file, { range, logger: QUIET });
+            for await (const chunk of stream) got.push(chunk);
+            return { got: Buffer.concat(got), error: undefined };
+        } catch (error: unknown) {
+            return { got: Buffer.concat(got), error };
+        }
+    }
+
+    const whole = (drive: Awaited<ReturnType<typeof hostileDrive>>) => Buffer.concat(drive.uploaded);
+
+    test('a range read of a file whose manifest signature does not verify fails before its first byte', async () => {
+        const drive = await hostileDrive({ signature: 'FORGED' });
+        const { got, error } = await read(drive, { start: 0, end: 3 * BLOCK - 2 });
+        expect(error).toBeInstanceOf(IntegrityError);
+        expect(got.length).toBe(0);
+    });
+
+    test('a range read of a block from another revision fails before any byte of that block', async () => {
+        const older = new Uint8Array(BLOCK).fill(0x99);
+        const drive = await hostileDrive({ swap: { 2: older } });
+        const { got, error } = await read(drive, { start: 0, end: 3 * BLOCK - 2 });
+        expect(error).toBeInstanceOf(IntegrityError);
+        expect(got).toEqual(whole(drive).subarray(0, BLOCK));
+    });
+
+    test('a range read fails when the server lists the swapped block in the manifest it sends', async () => {
+        const older = new Uint8Array(BLOCK).fill(0x99);
+        const drive = await hostileDrive({ swap: { 2: older }, listSwapped: true });
+        const { got, error } = await read(drive, { start: BLOCK, end: 3 * BLOCK - 1 });
+        expect(error).toBeInstanceOf(IntegrityError);
+        expect(got.length).toBe(0);
+    });
+
+    test('a range read of reordered blocks fails before any byte of a moved block', async () => {
+        const drive = await hostileDrive();
+        const reordered = await hostileDrive({ swap: { 2: drive.uploaded[2]!, 3: drive.uploaded[1]! } });
+        const { got, error } = await read(reordered, { start: 100, end: 3 * BLOCK - 2 });
+        expect(error).toBeInstanceOf(IntegrityError);
+        expect(got).toEqual(whole(reordered).subarray(100, BLOCK));
+    });
+
+    test('a block fetched again with a new token is still checked against the signed hash', async () => {
+        const older = new Uint8Array(BLOCK).fill(0x99);
+        const drive = await hostileDrive({ swap: { 2: older }, expireToken: [2] });
+        const { got, error } = await read(drive, { start: BLOCK, end: 2 * BLOCK - 1 });
+        expect(error).toBeInstanceOf(IntegrityError);
+        expect(got.length).toBe(0);
+    });
+
+    test('a whole-file read of a file with a block from another revision fails before its first byte', async () => {
+        const older = new Uint8Array(BLOCK).fill(0x99);
+        const drive = await hostileDrive({ swap: { 2: older }, listSwapped: true });
+        const { got, error } = await read(drive);
+        expect(error).toBeInstanceOf(IntegrityError);
+        expect(got.length).toBe(0);
+    });
+
+    test('a read from the start of a revision that cannot seek fails before its first byte', async () => {
+        const drive = await hostileDrive({ signature: 'FORGED' });
+        const getFileDownloader = drive.sdk.getFileDownloader;
+        drive.sdk.getFileDownloader = async (uid, signal) => {
+            const downloader = await getFileDownloader(uid, signal);
+            downloader.getSeekableStream = () => {
+                throw new Error('Revision does not have defined claimed block sizes');
+            };
+            return downloader;
+        };
+        const { got, error } = await read(drive, { start: 0, end: 100 });
+        expect(error).toBeInstanceOf(IntegrityError);
+        expect(got.length).toBe(0);
+    });
+
+    test('an honest file reads whole and in ranges, and its range reads share one checked block list', async () => {
+        const drive = await hostileDrive();
+        expect((await read(drive, { start: 5, end: 3 * BLOCK - 2 })).got).toEqual(whole(drive).subarray(5, 3 * BLOCK - 1));
+        expect((await read(drive, { start: BLOCK + 7, end: 2 * BLOCK + 9 })).got).toEqual(whole(drive).subarray(BLOCK + 7, 2 * BLOCK + 10));
+        expect((await read(drive)).got).toEqual(whole(drive));
+        expect(drive.counts.blockLists).toBe(2); // the range reads share one list; the whole-file read pages it as it downloads
     });
 });
