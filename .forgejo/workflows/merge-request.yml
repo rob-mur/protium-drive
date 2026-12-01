@@ -4,10 +4,10 @@ on:
     types: [opened, synchronize, reopened]
 concurrency:
   group: cd-environment-pr-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event.action != 'reopened' }}
 jobs:
   cd-pipeline:
-    uses: rob/continuous-delivery/.cd/workflows/merge-request.yml@30406a46bb9d1aba4df70782a2c16ff540523604
+    uses: rob/continuous-delivery/.cd/workflows/merge-request.yml@41d705f8736d435b6f70bc615834409cd0228b5b
     with:
       acceptance-budget: "600"
       acceptance-runs-on: nix-host-2cpu-4gb-fuse

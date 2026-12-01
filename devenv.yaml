@@ -6,10 +6,8 @@ inputs:
   # project declares the input as well as the import.
   devenv:
     url: github:cachix/devenv?dir=src/modules
-  # `stable` is a tag, and nix's git fetcher reads a bare `ref=stable` as
-  # `refs/heads/stable`, which does not exist. So the ref names the tag in full.
   cd-pipeline:
-    url: git+https://forgejo.clarob.uk/rob/continuous-delivery?ref=refs/tags/stable
+    url: git+https://forgejo.clarob.uk/rob/continuous-delivery?ref=refs/tags/v1.53.0
     flake: false
 imports:
   - cd-pipeline/nix
