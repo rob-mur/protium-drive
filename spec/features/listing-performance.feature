@@ -46,3 +46,10 @@ Feature: Listing a large folder loads each node once
     And the serve is killed and starts again
     And the user lists "Photos/2024" again
     Then the last listing shows 5000 files, and the Drive loaded 5000 nodes in all
+
+  @id:each-save-of-the-listings-logs-its-size-and-duration
+  Scenario: Each save of the listings logs how many bytes it wrote and how long it took
+    Given a Drive whose My files holds 5000 photos "Photos/2024/IMG_0001.jpg" to "Photos/2024/IMG_5000.jpg"
+    When the user lists "Photos/2024"
+    And a minute passes
+    Then the serve logged each save of the listings with the bytes it wrote and the milliseconds it took, and the last save's bytes are the size of the saved listings file

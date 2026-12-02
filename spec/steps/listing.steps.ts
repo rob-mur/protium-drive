@@ -1,7 +1,11 @@
 // The steps about a large folder: a Drive of numbered photos, a serve that restarts or is killed, and the
-// Thens that count what the Drive loaded across every listing and read the user made.
+// Thens that count what the Drive loaded across every listing and read the user made, and the line the
+// serve logs for each save of its listings.
 // "Loaded N nodes" counts the arranged photos' nodes only, summed over the user's actions, so it
 // holds across a restart, which starts the Receive arm's counts again from zero.
+import { statSync } from "node:fs";
+import { join } from "node:path";
+
 import { Given, Then, When } from "@cucumber/cucumber";
 
 import type { CallCounts } from "../support/send/control.ts";
@@ -136,3 +140,38 @@ Then(/^the last listing shows (\d+) files, and the Drive loaded (\d+) nodes in a
   showsFiles(this, Number(count));
   loadedPhotos(this, Number(loads));
 });
+
+/** The file a serve saves its listings to, in its state folder. */
+const LISTINGS_FILE = "listing-cache.json";
+/** How long the Then waits for a save's line to match the saved file. */
+const SAVE_MS = 30_000;
+/** A save's line: the serve saved its listings, then the bytes it wrote and the milliseconds it took. */
+const SAVE_LINE = /^info: Saved the listings\b.*\b(\d+) bytes in (\d+) ms$/;
+
+Then(
+  /^the serve logged each save of the listings with the bytes it wrote and the milliseconds it took, and the last save's bytes are the size of the saved listings file$/,
+  async function (this: DriveWorld) {
+    const serve = this.serve;
+    claim(serve, () => `the serve was never started.\n${this.whatHappened()}`);
+    const saves = () => serve.process.stderr.split("\n").filter((line) => line.startsWith("info: Saved the listings"));
+    const fileSize = () => {
+      try {
+        return statSync(join(this.dirs.state, LISTINGS_FILE)).size;
+      } catch {
+        return undefined;
+      }
+    };
+    const lastBytes = () => {
+      const match = SAVE_LINE.exec(saves().at(-1) ?? "");
+      return match ? Number(match[1]) : undefined;
+    };
+    await serve.process.waitFor(() => lastBytes() !== undefined && lastBytes() === fileSize(), SAVE_MS);
+    const lines = saves();
+    claim(lines.length > 0, () => `the serve logged no "info: Saved the listings" line.\n${this.whatHappened()}`);
+    const malformed = lines.filter((line) => !SAVE_LINE.test(line));
+    claim(malformed.length === 0, () => `these save lines do not end with the bytes written and the milliseconds taken:\n${malformed.join("\n")}\n${this.whatHappened()}`);
+    const size = fileSize();
+    claim(size !== undefined, () => `the serve saved no ${LISTINGS_FILE} in its state folder.\n${this.whatHappened()}`);
+    claim(lastBytes() === size, () => `the last save logged ${lastBytes()} bytes, but ${LISTINGS_FILE} holds ${size}:\n${lines.at(-1)}\n${this.whatHappened()}`);
+  },
+);

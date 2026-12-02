@@ -423,6 +423,14 @@
       "id": "a-serve-off-loopback-warns-that-traffic-is-unencrypted",
       "path": "spec/features/local-access.feature",
       "expected_status": "green"
+    },
+    {
+      "id": "each-save-of-the-listings-logs-its-size-and-duration",
+      "path": "spec/features/listing-performance.feature",
+      "expected_status": "red",
+      "failing_step": [
+        "^the serve logged each save of the listings with the bytes it wrote and the milliseconds it took, and the last save's bytes are the size of the saved listings file$"
+      ]
     }
   ]
 }
