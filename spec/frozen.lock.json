@@ -432,10 +432,7 @@
     {
       "id": "a-read-of-the-head-the-tail-and-the-middle-of-a-file-waits-for-two-blocks-not-three",
       "path": "spec/features/thumbnail-read.feature",
-      "expected_status": "red",
-      "failing_step": [
-        "^each of the three reads gives exactly those bytes of the file, and the three reads took ([\\d.]+) seconds or less in all$"
-      ]
+      "expected_status": "green"
     }
   ]
 }
