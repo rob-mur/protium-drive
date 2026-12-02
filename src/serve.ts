@@ -111,7 +111,7 @@ export async function serveCommand(options: ServeOptions): Promise<number> {
             await watcher.start();
             const saver = new ListingSaver({
                 state: () => (tree.snapshot() && watcher.lastEventId !== undefined ? `${tree.listingsLoaded}:${watcher.lastEventId}` : undefined),
-                save: () => writeListings(cacheFile, tree, watcher),
+                save: () => writeListings(cacheFile, tree, watcher, logger),
                 onError: (error) => logger.warn(couldNotSave(cacheFile, error)),
                 setTimeout: connection.clock?.setTimeout.bind(connection.clock),
                 clearTimeout: connection.clock?.clearTimeout.bind(connection.clock),
@@ -148,20 +148,23 @@ export async function serveCommand(options: ServeOptions): Promise<number> {
  */
 export async function saveListings(cacheFile: ListingCacheFile, tree: DriveTree, watcher: EventWatcher, logger: Logger): Promise<void> {
     try {
-        await writeListings(cacheFile, tree, watcher);
+        await writeListings(cacheFile, tree, watcher, logger);
     } catch (error) {
         logger.warn(couldNotSave(cacheFile, error));
     }
 }
 
-/** As `saveListings`, but throws when the file cannot be written. */
-async function writeListings(cacheFile: ListingCacheFile, tree: DriveTree, watcher: EventWatcher): Promise<void> {
+/** As `saveListings`, but throws when the file cannot be written. Logs each save's size and duration. */
+async function writeListings(cacheFile: ListingCacheFile, tree: DriveTree, watcher: EventWatcher, logger: Logger): Promise<void> {
+    const start = performance.now();
     const snapshot = tree.snapshot();
     const lastEventId = watcher.lastEventId;
     if (!snapshot || lastEventId === undefined) {
         return;
     }
-    await cacheFile.write({ ...snapshot, lastEventId });
+    const bytes = await cacheFile.write({ ...snapshot, lastEventId });
+    const ms = Math.round(performance.now() - start);
+    logger.info(`Saved the listings of ${snapshot.listings.size} folders to ${cacheFile.filePath}: ${bytes} bytes in ${ms} ms`);
 }
 
 function couldNotSave(cacheFile: ListingCacheFile, error: unknown): string {
