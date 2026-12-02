@@ -26,7 +26,8 @@ type KeptTail = { start: number; block: Promise<Uint8Array> };
  * The last block of the files read lately, by revision, in memory only (#219). A thumbnailer or a
  * media probe reads a file's head, then its tail; a range read from byte 0 fetches the last block
  * at the same time as the first and keeps it here, so the read of the tail waits for no fetch.
- * It keeps `limit` blocks and drops the one used least recently, and a block whose fetch fails.
+ * It keeps `limit` blocks and drops the one used least recently. A read of a block whose fetch
+ * failed fetches the range itself.
  */
 export class TailBlocks {
     private readonly kept = new Map<string, KeptTail>();
@@ -46,14 +47,7 @@ export class TailBlocks {
         const tail = { start, block };
         this.kept.delete(revisionUid);
         this.kept.set(revisionUid, tail);
-        if (this.kept.size > this.limit) {
-            this.kept.delete(this.kept.keys().next().value!);
-        }
-        block.catch(() => {
-            if (this.kept.get(revisionUid) === tail) {
-                this.kept.delete(revisionUid);
-            }
-        });
+        for (const stale of [...this.kept.keys()].slice(0, -this.limit)) this.kept.delete(stale);
     }
 }
 
@@ -89,15 +83,9 @@ export async function openDownload(sdk: DriveSdk, file: Entry, options: Download
     const { range, signal, logger, tailBlocks } = options;
     const onError = options.onError ?? (() => {});
     const kept = range && keptRange(tailBlocks, file, range);
-    if (kept) {
-        try {
-            return singleChunk(await untilAborted(kept, signal));
-        } catch (error: unknown) {
-            if (signal?.aborted) {
-                throw error;
-            }
-            // The tail fetch failed; this read fetches the range itself.
-        }
+    const keptBytes = kept && (await untilAborted(kept, signal));
+    if (keptBytes) {
+        return singleChunk(keptBytes);
     }
     const abort = new AbortController();
     const abortDownload = () => abort.abort();
@@ -160,24 +148,21 @@ export async function openDownload(sdk: DriveSdk, file: Entry, options: Download
     return primeStream(stream, abort, signal);
 }
 
-/** The kept tail block that holds all of `range`, sliced to it, if one is kept. */
-function keptRange(tailBlocks: TailBlocks | undefined, file: Entry, range: ByteRange): Promise<Uint8Array> | undefined {
+/** The kept tail block that holds all of `range`, sliced to it. Undefined when its fetch failed or came short. */
+function keptRange(tailBlocks: TailBlocks | undefined, file: Entry, range: ByteRange): Promise<Uint8Array | undefined> | undefined {
     const tail = file.revisionUid ? tailBlocks?.get(file.revisionUid) : undefined;
     if (!tail || range.start < tail.start || range.end >= file.size) {
         return undefined;
     }
-    return tail.block.then((block) => block.subarray(range.start - tail.start, range.end - tail.start + 1));
+    const slice = (block: Uint8Array) => (block.length === file.size - tail.start ? block.subarray(range.start - tail.start, range.end - tail.start + 1) : undefined);
+    return tail.block.then(slice, () => undefined);
 }
 
-/** Fetches `count` bytes from `start` with a seekable stream of its own. Fails if fewer come. */
+/** Fetches `count` bytes from `start` with a seekable stream of its own. */
 async function fetchBlock(downloader: FileDownloader, start: number, count: number): Promise<Uint8Array> {
     const seekable = downloader.getSeekableStream();
     await seekable.seek(start);
-    const { value } = await seekable.read(count);
-    if (value.length !== count) {
-        throw new Error(`The block at ${start} gave ${value.length} bytes, not ${count}`);
-    }
-    return value;
+    return (await seekable.read(count)).value;
 }
 
 function singleChunk(value: Uint8Array): ReadableStream<Uint8Array> {

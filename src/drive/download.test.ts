@@ -542,7 +542,7 @@ describe('openDownload keeps the last block of a file it opens (#219)', () => {
         expect(downloads(calls)).toBe(1);
     });
 
-    test('a tail fetch that fails is not kept, and the next read of the tail fetches it', async () => {
+    test('a tail fetch that fails is not used, and the next read of the tail fetches it', async () => {
         const calls: string[] = [];
         const downloader = fakeDownloader(content);
         const original = downloader.getSeekableStream.bind(downloader);
