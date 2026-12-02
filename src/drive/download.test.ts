@@ -473,6 +473,22 @@ describe('openDownload keeps the last block of a file it opens (#219)', () => {
         expect(await readAll(await opening)).toEqual(content.subarray(0, 65536));
     });
 
+    test('a range read of the whole file fetches no extra tail block', async () => {
+        const gated = gatedReads(fakeDownloader(content));
+        gated.releaseAll();
+        // One write, not the fake's thousand-byte chunks, so the whole file streams fast.
+        gated.downloader.downloadToStream = (writable: WritableStream<Uint8Array>) => {
+            const writer = writable.getWriter();
+            const completion = writer.write(content).then(() => writer.close());
+            return { pause() {}, resume() {}, completion: () => completion, isDownloadCompleteWithSignatureIssues: () => false };
+        };
+        const tailBlocks = new TailBlocks();
+        const whole: ByteRange = { start: 0, end: content.length - 1 };
+        expect(await readAll(await openDownload(sdkWith(gated.downloader), file, { range: whole, logger: QUIET, tailBlocks }))).toEqual(content);
+        expect(gated.started()).not.toContain(tailStart);
+        expect(tailBlocks.get(file.revisionUid!)).toBeUndefined();
+    });
+
     test('a later read of the tail comes from the kept block, with no new downloader and no fetch', async () => {
         const calls: string[] = [];
         const gated = gatedReads(fakeDownloader(content));

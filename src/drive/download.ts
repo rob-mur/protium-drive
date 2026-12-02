@@ -119,7 +119,9 @@ export async function openDownload(sdk: DriveSdk, file: Entry, options: Download
         throw error;
     }
 
-    if (tailBlocks && range?.start === 0 && file.revisionUid && file.size > READ_AHEAD_CHUNK && !tailBlocks.get(file.revisionUid)) {
+    // A read of the whole file brings its last block anyway.
+    const fullFile = !range || (range.start === 0 && range.end >= file.size - 1);
+    if (tailBlocks && !fullFile && range.start === 0 && file.revisionUid && file.size > READ_AHEAD_CHUNK && !tailBlocks.get(file.revisionUid)) {
         holds++;
         const tailStart = Math.floor((file.size - 1) / READ_AHEAD_CHUNK) * READ_AHEAD_CHUNK;
         const block = fetchBlock(downloader, tailStart, file.size - tailStart);
@@ -127,7 +129,6 @@ export async function openDownload(sdk: DriveSdk, file: Entry, options: Download
         block.catch(() => {}).finally(release);
     }
 
-    const fullFile = !range || (range.start === 0 && range.end >= file.size - 1);
     let stream: ReadableStream<Uint8Array>;
     if (fullFile) {
         stream = streamWholeFile(downloader, abort, onError);
