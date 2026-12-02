@@ -523,6 +523,16 @@ describe('serveCommand listing cache', () => {
         expect((await cacheFile.read())?.lastEventId).toBe('event-3');
     });
 
+    test('each save logs the folders, the bytes and the milliseconds it took', async () => {
+        const stateDir = scratch('state');
+        const cacheFile = new ListingCacheFile(stateDir);
+        const tree = { snapshot: () => ({ rootUid: 'root', eventScopeId: 'volume-1', listings: new Map([['root', []], ['photos', []]]) }) };
+        const infos: string[] = [];
+        await saveListings(cacheFile, tree as never, { lastEventId: 'event-3' } as never, { ...QUIET, info: (line: string) => infos.push(line) });
+        const size = statSync(join(stateDir, LISTING_CACHE_FILE_NAME)).size;
+        expect(infos).toEqual([expect.stringMatching(new RegExp(`^Saved the listings of 2 folders to ${cacheFile.filePath}: ${size} bytes in \\d+ ms$`))]);
+    });
+
     test('a restarted serve shows what changed in the Drive while it was down', async () => {
         const stateDir = scratch('state');
         const driveDir = scratch('drive');
