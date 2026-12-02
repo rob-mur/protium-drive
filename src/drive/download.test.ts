@@ -5,7 +5,7 @@ import { FileDownloader as SdkFileDownloader } from '@protontech/drive-sdk/dist/
 import { SignatureVerificationError } from '@protontech/drive-sdk/dist/internal/download/interface.js';
 
 import type { Entry } from './entry.ts';
-import { type ByteRange, openDownload, primeStream, READ_AHEAD_CHUNK, READ_AHEAD_DEPTH, sliceStream } from './download.ts';
+import { type ByteRange, openDownload, primeStream, READ_AHEAD_CHUNK, READ_AHEAD_DEPTH, sliceStream, TailBlocks } from './download.ts';
 import type { DriveSdk } from './sdk.ts';
 
 const QUIET = { debug() {}, info() {}, warn() {}, error() {} };
@@ -450,6 +450,172 @@ describe('openDownload', () => {
 
         for (const unlock of unlockAll) unlock();
         for (const read of await Promise.all(waiting)) expect(await readAll(read)).toEqual(bytes(10));
+    });
+});
+
+describe('openDownload keeps the last block of a file it opens (#219)', () => {
+    // Five blocks and a bit: the last block starts at 5 * READ_AHEAD_CHUNK and holds 1000 bytes.
+    const content = bytes(5 * READ_AHEAD_CHUNK + 1000);
+    const file = fileEntry(content.length);
+    const tailStart = 5 * READ_AHEAD_CHUNK;
+    const head: ByteRange = { start: 0, end: 65535 };
+    const tail: ByteRange = { start: content.length - 500, end: content.length - 1 };
+    const middle: ByteRange = { start: 2 * READ_AHEAD_CHUNK + 7, end: 2 * READ_AHEAD_CHUNK + 65542 };
+    const downloads = (calls: string[]) => calls.filter((call) => call.startsWith('downloader:')).length;
+
+    test('a range read from the first byte fetches the last block at the same time as the first', async () => {
+        const gated = gatedReads(fakeDownloader(content));
+        const opening = openDownload(sdkWith(gated.downloader), file, { range: head, logger: QUIET, tailBlocks: new TailBlocks() });
+        await gated.settle();
+        // Both fetches are out before either block has come.
+        expect(gated.started().toSorted((a, b) => a - b)).toEqual([0, tailStart]);
+        gated.releaseAll();
+        expect(await readAll(await opening)).toEqual(content.subarray(0, 65536));
+    });
+
+    test('a later read of the tail comes from the kept block, with no new downloader and no fetch', async () => {
+        const calls: string[] = [];
+        const gated = gatedReads(fakeDownloader(content));
+        gated.releaseAll();
+        const sdk = sdkWith(gated.downloader, calls);
+        const tailBlocks = new TailBlocks();
+        await readAll(await openDownload(sdk, file, { range: head, logger: QUIET, tailBlocks }));
+        const fetched = gated.started().length;
+
+        const read = await readAll(await openDownload(sdk, file, { range: tail, logger: QUIET, tailBlocks }));
+        expect(read).toEqual(content.subarray(tail.start, tail.end + 1));
+        expect(downloads(calls)).toBe(1);
+        expect(gated.started()).toHaveLength(fetched);
+    });
+
+    test('reads of the head, the tail and the middle, one after the other, wait for two block fetches, not three', async () => {
+        const BLOCK_MS = 60;
+        const timed = async (tailBlocks?: TailBlocks) => {
+            const calls: string[] = [];
+            const downloader = fakeDownloader(content);
+            const original = downloader.getSeekableStream.bind(downloader);
+            downloader.getSeekableStream = () => {
+                const seekable = original();
+                const read = seekable.read.bind(seekable);
+                seekable.read = async (count: number) => {
+                    await new Promise((resolve) => setTimeout(resolve, BLOCK_MS));
+                    return read(count);
+                };
+                return seekable;
+            };
+            const sdk = sdkWith(downloader, calls);
+            const began = performance.now();
+            for (const range of [head, tail, middle]) {
+                const read = await readAll(await openDownload(sdk, file, { range, logger: QUIET, tailBlocks }));
+                expect(read).toEqual(content.subarray(range.start, range.end + 1));
+            }
+            return { ms: performance.now() - began, downloads: downloads(calls) };
+        };
+        const before = await timed();
+        const after = await timed(new TailBlocks());
+        expect(before.downloads).toBe(3);
+        expect(before.ms).toBeGreaterThanOrEqual(3 * BLOCK_MS);
+        expect(after.downloads).toBe(2);
+        expect(after.ms).toBeLessThan(3 * BLOCK_MS);
+    });
+
+    test('a client that leaves the head read early still gets the tail kept, and the slot is freed once the tail has come', async () => {
+        const observed: { aborted?: boolean } = {};
+        const calls: string[] = [];
+        const gated = gatedReads(fakeDownloader(content, observed));
+        const sdk = sdkWith(gated.downloader, calls);
+        const tailBlocks = new TailBlocks();
+        const opening = openDownload(sdk, file, { range: head, logger: QUIET, tailBlocks });
+        await gated.settle();
+        const headFetch = gated.started().indexOf(0);
+        gated.release(headFetch);
+        await (await opening).cancel();
+        await gated.settle();
+        // The tail fetch is still out, so the downloader keeps its slot.
+        expect(observed.aborted).toBeUndefined();
+        gated.release(gated.started().indexOf(tailStart));
+        await gated.settle();
+        expect(observed.aborted).toBeTrue();
+
+        const read = await readAll(await openDownload(sdk, file, { range: tail, logger: QUIET, tailBlocks }));
+        expect(read).toEqual(content.subarray(tail.start, tail.end + 1));
+        expect(downloads(calls)).toBe(1);
+    });
+
+    test('a tail fetch that fails is not kept, and the next read of the tail fetches it', async () => {
+        const calls: string[] = [];
+        const downloader = fakeDownloader(content);
+        const original = downloader.getSeekableStream.bind(downloader);
+        let failTail = true;
+        downloader.getSeekableStream = () => {
+            const seekable = original();
+            let position = 0;
+            const seek = seekable.seek.bind(seekable);
+            seekable.seek = (to: number) => {
+                position = to;
+                return seek(to);
+            };
+            const read = seekable.read.bind(seekable);
+            seekable.read = async (count: number) => {
+                if (position === tailStart && failTail) {
+                    failTail = false;
+                    throw new IntegrityError('block hash does not match');
+                }
+                return read(count);
+            };
+            return seekable;
+        };
+        const sdk = sdkWith(downloader, calls);
+        const tailBlocks = new TailBlocks();
+        await readAll(await openDownload(sdk, file, { range: head, logger: QUIET, tailBlocks }));
+        await new Promise((resolve) => setTimeout(resolve, 10));
+
+        const read = await readAll(await openDownload(sdk, file, { range: tail, logger: QUIET, tailBlocks }));
+        expect(read).toEqual(content.subarray(tail.start, tail.end + 1));
+        expect(downloads(calls)).toBe(2);
+    });
+
+    test('a range read that does not start at the first byte fetches only its own blocks', async () => {
+        const gated = gatedReads(fakeDownloader(content));
+        gated.releaseAll();
+        const range = { start: 1, end: 65535 };
+        const stream = await openDownload(sdkWith(gated.downloader), file, { range, logger: QUIET, tailBlocks: new TailBlocks() });
+        expect(await readAll(stream)).toEqual(content.subarray(1, 65536));
+        expect(gated.started()).toEqual([1]);
+    });
+
+    test('a read of a file of one block fetches no second block', async () => {
+        const small = bytes(READ_AHEAD_CHUNK);
+        const gated = gatedReads(fakeDownloader(small));
+        gated.releaseAll();
+        const stream = await openDownload(sdkWith(gated.downloader), fileEntry(small.length), { range: head, logger: QUIET, tailBlocks: new TailBlocks() });
+        expect(await readAll(stream)).toEqual(small.subarray(0, 65536));
+        expect(gated.started()).toEqual([0]);
+    });
+
+    test('a read that starts before the kept block takes the range stream', async () => {
+        const calls: string[] = [];
+        const gated = gatedReads(fakeDownloader(content));
+        gated.releaseAll();
+        const sdk = sdkWith(gated.downloader, calls);
+        const tailBlocks = new TailBlocks();
+        await readAll(await openDownload(sdk, file, { range: head, logger: QUIET, tailBlocks }));
+        const range = { start: tailStart - 10, end: content.length - 1 };
+        expect(await readAll(await openDownload(sdk, file, { range, logger: QUIET, tailBlocks }))).toEqual(content.subarray(range.start));
+        expect(downloads(calls)).toBe(2);
+    });
+});
+
+describe('TailBlocks', () => {
+    test('keeps at most its limit of blocks, and drops the one used least recently', async () => {
+        const tailBlocks = new TailBlocks(2);
+        tailBlocks.keep('rev-a', 0, Promise.resolve(bytes(1)));
+        tailBlocks.keep('rev-b', 0, Promise.resolve(bytes(1)));
+        tailBlocks.get('rev-a');
+        tailBlocks.keep('rev-c', 0, Promise.resolve(bytes(1)));
+        expect(tailBlocks.get('rev-a')).toBeDefined();
+        expect(tailBlocks.get('rev-b')).toBeUndefined();
+        expect(tailBlocks.get('rev-c')).toBeDefined();
     });
 });
 

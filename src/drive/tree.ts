@@ -4,7 +4,7 @@ import type { Logger } from '../../vendor/proton-drive-sdk-account';
 import { withUploadRequest } from '../logger';
 
 import { Backoff } from './backoff';
-import { openDownload, type ByteRange } from './download';
+import { openDownload, TailBlocks, type ByteRange } from './download';
 import { type Entry, isSkipped, toEntry } from './entry';
 import { DriveError } from './errors';
 import type { ListingSnapshot } from './listing-cache';
@@ -72,6 +72,8 @@ export class DriveTree {
      * is stalled only when none of them moves.
      */
     private readonly waitingForUploader = new Set<() => void>();
+    /** The last block of the files read lately, so a read of a file's tail after its head waits for no fetch (#219). */
+    private readonly tailBlocks = new TailBlocks();
 
     constructor(
         private readonly sdk: DriveSdk,
@@ -276,6 +278,7 @@ export class DriveTree {
                 range,
                 signal,
                 logger: this.logger,
+                tailBlocks: this.tailBlocks,
             }),
         );
     }
