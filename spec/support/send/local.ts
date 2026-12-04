@@ -2,7 +2,7 @@
 // name of its own (DNS rebinding), a program that talks to the port without the mount's
 // credential, and a program that reads the process table. None of them is a WebDAV client the
 // user chose, so none goes through rclone.
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, readlinkSync } from "node:fs";
 import { connect } from "node:net";
 
 /** What the serve answered a raw request with. */
@@ -113,6 +113,39 @@ export function listeningAddresses(port: number): string[] {
     }
   }
   return addresses;
+}
+
+/**
+ * The TCP ports that the processes `pids` listen on, as a program reads them from their open
+ * sockets under `/proc/PID/fd` and from `/proc/net/tcp` and `/proc/net/tcp6`.
+ */
+export function listeningPorts(pids: number[]): number[] {
+  const sockets = new Set<string>();
+  for (const pid of pids) {
+    let fds: string[] = [];
+    try {
+      fds = readdirSync(`/proc/${pid}/fd`);
+    } catch {
+      // The process ended.
+    }
+    for (const fd of fds) {
+      try {
+        const socket = /^socket:\[(\d+)\]$/.exec(readlinkSync(`/proc/${pid}/fd/${fd}`));
+        if (socket) sockets.add(socket[1]!);
+      } catch {
+        // The file descriptor was closed.
+      }
+    }
+  }
+  const ports = new Set<number>();
+  for (const table of ["/proc/net/tcp", "/proc/net/tcp6"]) {
+    for (const line of (quietRead(table) ?? "").split("\n").slice(1)) {
+      // Field 1 is the local address as hex `address:port`, field 3 the state (0A for LISTEN) and field 9 the socket's inode.
+      const fields = line.trim().split(/\s+/);
+      if (fields[3] === "0A" && sockets.has(fields[9] ?? "")) ports.add(parseInt((fields[1] ?? "").split(":")[1] ?? "", 16));
+    }
+  }
+  return [...ports];
 }
 
 /** An IPv4 address as `/proc/net/tcp` writes it: four bytes in hex, in the machine's order. */
