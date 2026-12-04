@@ -75,7 +75,7 @@ export async function connect(options: {
         try {
             options.onControlUrl?.(arm.controlUrl);
             const requirementHook = createRequirementHook(CLIENT_SDK_VERSION, logger);
-            arm.onResponse((_request, _options, response) => requirementHook(response));
+            arm.onResponse((_request, _options, response) => requirementHook({ response }));
             const { auth } = await arm.account.initAccount({ authClientId: AUTH_CLIENT_ID, credentials, logger });
             return {
                 auth,
@@ -91,14 +91,13 @@ export async function connect(options: {
     }
 
     initCryptoWorker();
-    const requirementHook = createRequirementHook(CLIENT_SDK_VERSION, logger);
     const apiClient = new ApiClient({
         baseUrl: DEFAULT_BASE_URL,
         appVersion: APP_VERSION,
         credentials,
         logger,
         headers: { 'x-pm-drive-sdk-version': CLIENT_SDK_VERSION },
-        afterResponseHooks: [createServerTimeAfterResponseHook(), ({ response }) => requirementHook(response)],
+        afterResponseHooks: [createServerTimeAfterResponseHook(), createRequirementHook(CLIENT_SDK_VERSION, logger)],
     });
     const { auth, srp, addresses } = await initAccount({
         authClientId: AUTH_CLIENT_ID,
