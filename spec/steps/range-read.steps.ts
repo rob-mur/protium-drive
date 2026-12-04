@@ -3,8 +3,10 @@
 // What it guards: a range that does not start at byte 0 takes the serve's range stream, not the
 // verified download of the whole file. The range starts inside the Drive's second 4 MiB block and
 // ends in its fifth, so the stream must join blocks and cut the first and last one at the right byte.
-// Each block takes the Drive 1 s to give, so a stream that fetches the four blocks one after the
-// other takes 4 s or more: on build 441f6d6 the range stream read one block at a time (#164).
+// Each block takes the Drive 2 s to give, so a stream that fetches the four blocks one after the
+// other takes 8 s or more: on build 441f6d6 the range stream read one block at a time (#164). A
+// stream that fetches them at the same time waits about 2 s. The 5 s budget leaves 3 s for the
+// client's start-up and the copy of the bytes, which grow when CI runs scenarios in parallel (#227).
 import { Given, Then, When } from "@cucumber/cucumber";
 
 import { claim, last } from "./claims.ts";

@@ -3,9 +3,11 @@
 //
 // What it guards: a read that starts at byte 0 also fetches the file's last 4 MiB block, at the
 // same time as its first, and the serve keeps that block, so the read of the tail that follows is
-// served without a new fetch (#219). Each block takes the Drive 2 s to give. A serve that fetches
-// each read's block only when the read comes waits for three blocks, 6 s or more; one that
-// fetched the tail with the head waits for two, about 4 s.
+// served without a new fetch (#219). Each block takes the Drive 4 s to give. A serve that fetches
+// each read's block only when the read comes waits for three blocks, 12 s or more; one that
+// fetched the tail with the head waits for two, about 8 s. The 11 s budget leaves 3 s for the
+// three clients' start-up and the copy of the bytes, which grow when CI runs scenarios in
+// parallel (#227).
 import { Then, When } from "@cucumber/cucumber";
 
 import { claim } from "./claims.ts";
