@@ -6,7 +6,7 @@ licensed; each directory keeps the upstream `LICENSE.md`
 (Copyright (c) 2025-2026 Proton AG).
 
 <!-- renovate: tag -->
-Upstream tag: `js/v0.24.0`
+Upstream tag: `js/v0.25.0`
 
 | Directory | Upstream path | Why |
 |---|---|---|
