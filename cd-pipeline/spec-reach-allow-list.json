@@ -4,5 +4,6 @@
   { "glob": "flake.nix", "reason": "a Nix build expression: it runs at build time, not in the binary the frozen suite runs, so no coverage tool instruments it" },
   { "glob": "nix/package.nix", "reason": "a Nix build expression: it runs at build time, not in the binary the frozen suite runs, so no coverage tool instruments it" },
   { "glob": "bench/**", "reason": "a developer benchmark: it runs by hand with bun run bench/main.ts, the shipped binary does not import it, so no scenario loads it" },
-  { "glob": "patches/**", "reason": "a dependency patch: bun applies it to node_modules at install, so the coverage report names no lines of it" }
+  { "glob": "patches/**", "reason": "a dependency patch: bun applies it to node_modules at install, so the coverage report names no lines of it" },
+  { "glob": "vendor/**", "reason": "a byte copy of upstream ProtonDriveApps/sdk at the tag in vendor/README.md, checked by ci:commit:vendor-drift: it runs only against the real Proton API, and the frozen suite runs against the fake drive by design" }
 ]
