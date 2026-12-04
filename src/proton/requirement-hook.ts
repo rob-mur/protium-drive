@@ -13,7 +13,7 @@ export function createRequirementHook(sdkVersion: string, logger: Logger) {
         once.emitOnce(message, (msg) => {
             logger.warn(msg);
         });
-    return (_request: Request, _options: unknown, response: Response) => {
+    return ({ response }: { response: Response }) => {
         processDriveRequirementHeaders(response.headers, {
             clientSdkVersion: sdkVersion,
             supportedRequirementMasksByScope: SUPPORTED_REQUIREMENT_MASK_BY_SCOPE,
