@@ -10,7 +10,7 @@
 //   have not) and starts the serve on it. A binary that does not start is a recorded outcome.
 // - The one Then of a scenario asserts all it claims, positive evidence first. A Then that reads
 //   the Drive after a write polls the control channel with a bound; nothing sleeps.
-import { answersHttp, freePort, poll } from "@cd-pipeline/support";
+import { answersHttp, poll } from "@cd-pipeline/support";
 import { After, type IWorldOptions, setDefaultTimeout, setWorldConstructor, World } from "@cucumber/cucumber";
 import { randomBytes } from "node:crypto";
 import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -19,8 +19,8 @@ import { join } from "node:path";
 
 import { DriveSeed, parentOf } from "../support/drive-seed.ts";
 import { type Answer, Binary, type Home, indent, type Running } from "../support/send/binary.ts";
-import { type CallCounts, Control, type Fault, type Requirements } from "../support/send/control.ts";
-import { listeningAddresses, type LocalAnswer, type ProcessView, processTree, rawRequest } from "../support/send/local.ts";
+import { type CallCounts, Control, CONTROL_LINE, type Fault, type Requirements } from "../support/send/control.ts";
+import { listeningAddresses, listeningPorts, type LocalAnswer, type ProcessView, processTree, rawRequest } from "../support/send/local.ts";
 import { isMounted, leaveKilledMount, listMounted, mountIds, type MountOutcome, readMounted, unmount, writeMounted } from "../support/send/mount.ts";
 import { describe as describeOutcome, type Outcome, Rclone, refusal } from "../support/send/rclone.ts";
 import { propfindWholeTree, type RawAnswer } from "../support/send/webdav.ts";
@@ -39,6 +39,19 @@ const SIGN_IN_LINK_LIFETIME_S = 5 + 10 * 60;
 const MOUNT_MS = 60_000;
 /** How long a Then waits for the Drive to show a write the serve has answered. */
 const SETTLE_MS = 10_000;
+
+/**
+ * The port a fresh serve or mount is started on: 0, so the system gives it a free one and the
+ * process prints which. A port picked here and then given to the binary could be taken by another
+ * scenario's process first, as the suite runs scenarios in parallel (#226).
+ */
+const ANY_PORT = 0;
+/** The line a serve prints once it listens, with the URL it listens at. */
+const SERVING_LINE = /^.*Serving Proton Drive .* at (http:\/\/\S+)$/m;
+/** The line a mount prints once its serve listens, with the URL rclone mounts. */
+const MOUNTING_LINE = /^.*Mounting (http:\/\/\S+) at /m;
+/** The URL of a process that never said where it listens: nothing answers on port 0. */
+const NOWHERE = "http://127.0.0.1:0/";
 
 /** The mount's option that sets rclone's dir cache time. */
 export const DIR_CACHE_TIME_FLAG = "--dir-cache-time";
@@ -412,18 +425,17 @@ export class DriveWorld extends World {
    * expired access token and one listing, then the serve stops.
    */
   private async refuseTheSession(): Promise<void> {
-    const port = await freePort();
-    const url = `http://127.0.0.1:${port}/`;
-    const running = this.start(this.serveArgs(port));
+    const running = this.start(this.serveArgs(ANY_PORT));
     this.refusingServe = running;
-    if (!(await running.waitFor(() => answersHttp(url), START_MS))) {
-      this.trouble(`the serve that was to have the session refused did not answer on ${url}: ${running.describe()}`);
+    const url = await listening(running, SERVING_LINE, this.hidesInfo(), START_MS);
+    if (!url) {
+      this.trouble(`the serve that was to have the session refused did not say it listens, or did not answer there: ${running.describe()}`);
     }
     const control = Control.fromOutput(running.output);
     if (control) {
       await this.attempt("making the account refuse the next refresh", () => control.refuseNextRefresh());
       await this.attempt("expiring the access token", () => control.expireAccessToken());
-      await new Rclone(url, undefined, this.serveCredential()).list("");
+      await new Rclone(url ?? NOWHERE, undefined, this.serveCredential()).list("");
     } else this.trouble("the serve that was to have the session refused printed no control channel");
     await running.stop();
   }
@@ -450,6 +462,12 @@ export class DriveWorld extends World {
     return new Rclone(serving.url, undefined, serving.credential);
   }
 
+  /** Whether the binary runs at a log level that hides its info lines, so it never says where it listens. */
+  private hidesInfo(): boolean {
+    const level = this.logLevel ?? this.logLevelVariable;
+    return level === "warn" || level === "error";
+  }
+
   private logLevelArgs(): string[] {
     return this.logLevel === undefined ? [] : [LOG_LEVEL_FLAG, this.logLevel];
   }
@@ -463,14 +481,12 @@ export class DriveWorld extends World {
   async ensureServing(): Promise<Serving> {
     await this.arrange();
     if (this.serve?.process.running) return this.serve;
-    const port = await freePort();
-    const url = `http://127.0.0.1:${port}/`;
-    const running = this.start(this.serveArgs(port));
-    const serve: Serving = { process: running, url };
+    const running = this.start(this.serveArgs(ANY_PORT));
+    const serve: Serving = { process: running, url: NOWHERE };
     this.serve = serve;
-    if (!(await running.waitFor(() => answersHttp(url), START_MS))) {
-      this.trouble(`the serve did not answer on ${url} within ${START_MS / 1000} s: ${running.describe()}`);
-    }
+    const url = await listening(running, SERVING_LINE, this.hidesInfo(), START_MS);
+    if (url) serve.url = url;
+    else this.trouble(`the serve did not say it listens, or did not answer there, within ${START_MS / 1000} s: ${running.describe()}`);
     serve.control = Control.fromOutput(running.output);
     serve.credential = this.serveCredential();
     await this.setFaults(serve);
@@ -495,7 +511,7 @@ export class DriveWorld extends World {
   /** A second serve on the same state directory, given the time to start or to give up. */
   async startSecondServe(): Promise<void> {
     await this.arrange();
-    const running = this.start(this.serveArgs(await freePort()));
+    const running = this.start(this.serveArgs(ANY_PORT));
     await running.waitForEnd(START_MS);
     this.secondServe = running;
   }
@@ -765,12 +781,11 @@ export class DriveWorld extends World {
     if (this.mount?.process.running) return this.mount;
     const mountpoint = await this.prepareMountFolder();
     const dead = this.deadMounts ?? [];
-    port ??= await freePort();
     const running = this.start([
       "mount",
       mountpoint,
       "--port",
-      String(port),
+      String(port ?? ANY_PORT),
       "--state-dir",
       this.dirs.state,
       "--fake-drive",
@@ -778,13 +793,16 @@ export class DriveWorld extends World {
       ...(this.dirCacheTime === undefined ? [] : [DIR_CACHE_TIME_FLAG, this.dirCacheTime]),
       ...this.logLevelArgs(),
     ], this.logLevelVariable === undefined ? {} : { [LOG_LEVEL_VARIABLE]: this.logLevelVariable });
-    const mount: Serving & { mountpoint: string } = { process: running, url: `http://127.0.0.1:${port}/`, mountpoint };
+    const mount: Serving & { mountpoint: string } = { process: running, url: NOWHERE, mountpoint };
     if (this.mount) this.endedMounts.push(this.mount);
     this.mount = mount;
     const mounted = () => mountIds(mountpoint).some((id) => !dead.includes(id));
-    if (!(await running.waitFor(() => this.watchReadiness(mount, mounted()), MOUNT_MS))) {
-      this.trouble(`nothing was mounted at ${mountpoint} within ${MOUNT_MS / 1000} s: ${running.describe()}`);
+    // The mount says where its serve listens before rclone mounts, so both are waited for.
+    const said = () => ownUrl(running, MOUNTING_LINE, this.hidesInfo()) !== undefined;
+    if (!(await running.waitFor(() => this.watchReadiness(mount, mounted()) && said(), MOUNT_MS))) {
+      this.trouble(`nothing was mounted at ${mountpoint}, or the mount did not say where it listens, within ${MOUNT_MS / 1000} s: ${running.describe()}`);
     }
+    mount.url = ownUrl(running, MOUNTING_LINE, this.hidesInfo()) ?? NOWHERE;
     mount.control = Control.fromOutput(running.output);
     await this.setFaults(mount);
     return mount;
@@ -839,7 +857,11 @@ export class DriveWorld extends World {
     if (cleared.exitCode !== 0) this.trouble(`the killed mount could not be cleared (${cleared.command}): ${cleared.stderr}`);
   }
 
-  /** Starts the mount again after it ended: on the port the last one had, or on another free one. */
+  /**
+   * Starts the mount again after it ended: on the port the last one had, or on another free one.
+   * Only the same port is named to the binary: our own mount held it last, so no other scenario
+   * races for it.
+   */
   async mountAgain(port: "same" | "another"): Promise<void> {
     const last = this.mount;
     if (!last || last.process.running) {
@@ -847,9 +869,10 @@ export class DriveWorld extends World {
       return;
     }
     const lastPort = Number(new URL(last.url).port);
-    let next = lastPort;
-    if (port === "another") while (next === lastPort) next = await freePort();
-    await this.ensureMounted(next);
+    const mount = await this.ensureMounted(port === "same" ? lastPort : undefined);
+    if (port === "another" && Number(new URL(mount.url).port) === lastPort) {
+      this.trouble(`the system gave the mount the port the last one had, ${lastPort}, not another`);
+    }
   }
 
   /** Stops the mount as a service manager stops it (SIGTERM), and waits for it to end. */
@@ -884,8 +907,7 @@ export class DriveWorld extends World {
   async mountAtFolder(): Promise<void> {
     await this.arrange();
     const mountpoint = await this.prepareMountFolder();
-    const port = await freePort();
-    const answer = this.runBinary(["mount", mountpoint, "--port", String(port), "--state-dir", this.dirs.state, "--fake-drive", this.dirs.drive]);
+    const answer = this.runBinary(["mount", mountpoint, "--port", String(ANY_PORT), "--state-dir", this.dirs.state, "--fake-drive", this.dirs.drive]);
     let folderAfter: string[] | undefined;
     try {
       folderAfter = readdirSync(mountpoint);
@@ -1028,6 +1050,37 @@ async function quietly<T>(fn: () => Promise<T>): Promise<T | undefined> {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * The URL `running` itself listens at, on the loopback address the scenario's clients use (a
+ * serve on "0.0.0.0" listens there too). The port comes from `line` in its output. When
+ * `hidesInfo`, the log level hides that line, so it is the one TCP port its own processes listen
+ * on besides the control channel it printed, which prints at every level.
+ */
+function ownUrl(running: Running, line: RegExp, hidesInfo: boolean): string | undefined {
+  const match = line.exec(running.output);
+  let port = match ? Number(new URL(match[1]!).port) : undefined;
+  const control = CONTROL_LINE.exec(running.output);
+  if (port === undefined && hidesInfo && control && running.pid !== undefined) {
+    const controlPort = Number(new URL(control[1]!).port);
+    const ports = listeningPorts(processTree(running.pid).map(({ pid }) => pid)).filter((each) => each !== controlPort);
+    if (ports.length === 1) port = ports[0];
+  }
+  return port === undefined ? undefined : `http://127.0.0.1:${port}/`;
+}
+
+/**
+ * Waits until `running` itself says the URL it listens at (see ownUrl), and that URL answers
+ * HTTP. Gives the URL, or undefined when that did not happen within `ms`.
+ */
+async function listening(running: Running, line: RegExp, hidesInfo: boolean, ms: number): Promise<string | undefined> {
+  let url: string | undefined;
+  const ready = await running.waitFor(async () => {
+    url = ownUrl(running, line, hidesInfo);
+    return url !== undefined && (await answersHttp(url));
+  }, ms);
+  return ready ? url : undefined;
 }
 
 /** The lines of `output` that say the mount is mounted at `mountpoint`, in any case. */
