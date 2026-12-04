@@ -17,7 +17,7 @@
     },
     "dependencies": {
         "@protontech/crypto": "2.2.0",
-        "@protontech/drive-sdk": "0.24.0",
+        "@protontech/drive-sdk": "0.25.0",
         "ky": "^1.14.3"
     },
     "devDependencies": {
