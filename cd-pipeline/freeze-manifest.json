@@ -7,6 +7,8 @@
   { "glob": ".gitignore", "category": "non-production" },
   { "glob": "vendor/README.md", "category": "non-production" },
   { "glob": "renovate.json", "category": "non-production" },
+  { "glob": ".gitleaksignore", "category": "pipeline" },
+  { "glob": ".npmrc", "category": "pipeline" },
   { "glob": "spec/support/send/**", "category": "frozen" },
   { "glob": "fake-drive/**", "category": "frozen" }
 ]
