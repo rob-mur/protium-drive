@@ -20,8 +20,6 @@
   ];
 
   cd-pipeline = {
-    typescript.enable = true;
-
     # A consumer builds the flake's own package at the deployed rev and runs it.
     consumerKind = "flake-package";
 
