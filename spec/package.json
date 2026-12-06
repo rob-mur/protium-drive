@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@cd-pipeline/support": "file:../.devenv/cd-pipeline/typescript"
+    "@cd-pipeline/support": "^1.54.0"
   },
   "devDependencies": {
     "@cucumber/cucumber": "13.3.0",
