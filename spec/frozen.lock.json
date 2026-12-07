@@ -442,10 +442,7 @@
     {
       "id": "a-written-folder-is-not-listed-again-after-the-next-events",
       "path": "spec/features/listing-performance.feature",
-      "expected_status": "red",
-      "failing_step": [
-        "^the last listing shows (\\d+) files, and the Drive listed \"([^\"]*)\" once and loaded (\\d+) nodes in all$"
-      ]
+      "expected_status": "green"
     },
     {
       "id": "a-written-file-trashed-elsewhere-goes-after-the-next-events",
