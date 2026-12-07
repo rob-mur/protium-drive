@@ -7,7 +7,7 @@ inputs:
   devenv:
     url: github:cachix/devenv?dir=src/modules
   cd-pipeline:
-    url: git+https://forgejo.clarob.uk/rob/continuous-delivery?ref=refs/tags/v1.54.0
+    url: git+https://forgejo.clarob.uk/rob/continuous-delivery?ref=refs/tags/v1.55.0
     flake: false
 imports:
   - cd-pipeline/nix
