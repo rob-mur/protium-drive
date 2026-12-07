@@ -433,6 +433,14 @@
       "id": "a-read-of-the-head-the-tail-and-the-middle-of-a-file-waits-for-two-blocks-not-three",
       "path": "spec/features/thumbnail-read.feature",
       "expected_status": "green"
+    },
+    {
+      "id": "a-file-read-again-right-after-it-is-written-reaches-the-drive-within-seconds",
+      "path": "spec/features/mount.feature",
+      "expected_status": "red",
+      "failing_step": [
+        "^within (\\d+) seconds the Drive holds \"([^\"]*)\" containing \"([^\"]*)\"$"
+      ]
     }
   ]
 }

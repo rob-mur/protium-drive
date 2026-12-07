@@ -87,3 +87,11 @@ Feature: Mounting the Drive as a folder
     When the user writes "sand and snow" to the mounted file "Photos/new.jpg"
     Then within 60 seconds the Drive holds "Photos/new.jpg" containing "sand and snow"
     And within 90 seconds the mount's latest count of pending uploads is "0 uploads pending"
+
+  @id:a-file-read-again-right-after-it-is-written-reaches-the-drive-within-seconds
+  Scenario: A file that a program reads again right after it is written reaches the Drive within 4 seconds
+    Given a Drive whose My files holds the folder "Photos"
+    And the user mounts the Drive at a folder
+    When the user writes "sand and snow" to the mounted file "Photos/new.jpg"
+    And the user reads the mounted file "Photos/new.jpg"
+    Then within 4 seconds the Drive holds "Photos/new.jpg" containing "sand and snow"
