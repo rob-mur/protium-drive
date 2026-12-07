@@ -25,6 +25,18 @@ Feature: Changes made elsewhere reach the serve through Drive events
       | name      | kind | size |
       | beach.jpg | file | 12   |
 
+  @id:a-written-file-trashed-elsewhere-goes-after-the-next-events
+  Scenario: A file the user wrote and another client then trashes goes after the serve reads the Drive's events
+    Given a Drive whose My files holds the file "Photos/beach.jpg" containing "sand and sea"
+    When the user lists "Photos"
+    And the user writes "green hill" to "Photos/hill.jpg"
+    And another client trashes "Photos/hill.jpg"
+    And the serve reads the Drive's events
+    And the user lists "Photos" again
+    Then the listing shows exactly:
+      | name      | kind | size |
+      | beach.jpg | file | 12   |
+
   @id:the-serve-never-walks-the-folder-tree
   Scenario: The serve never walks the folder tree
     Given a Drive whose My files holds the file "Photos/beach.jpg" containing "sand and sea"
