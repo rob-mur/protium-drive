@@ -1,8 +1,14 @@
-import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { open, rm } from 'node:fs/promises';
 
 /** How much of the file a save builds before it hands the event loop back. */
 const SLICE_CHARS = 2 ** 20;
+
+/** How long a change waits for another process to save its changes and let go of the file. */
+const LOCK_WAIT_MS = 30_000;
+
+/** The StateFile in this process that holds the lock on each path. */
+const holders = new Map<string, StateFile<{ format: number }>>();
 
 /**
  * One JSON file of Receive arm state in `DIR`, shared by every process on that `DIR`. Each change
@@ -11,6 +17,10 @@ const SLICE_CHARS = 2 ** 20;
  * `change` saves before it returns. `changeLater` changes the state at once and saves soon after,
  * a slice at a time, so a large file does not hold the event loop; `saved` waits for that save.
  * While a change waits for its save, reads use the state in memory, which is ahead of the file.
+ *
+ * A change holds `${path}.lock` until the file holds it, so no other change starts from a file
+ * that lacks it. A change in another process waits for the lock; a change through another
+ * StateFile in this process makes the holder save at once.
  */
 export class StateFile<T extends { format: number }> {
     private state!: T;
@@ -21,6 +31,7 @@ export class StateFile<T extends { format: number }> {
     /** Goes up when the state in memory is saved or reloaded whole, so a slower save that began before does not land. */
     private generation = 0;
     private saving = false;
+    private held = false;
     private waiters: { upTo: number; resolve: () => void; reject: (error: unknown) => void }[] = [];
 
     /** Opens `path`, and writes `initial()` there if it holds nothing. */
@@ -38,12 +49,13 @@ export class StateFile<T extends { format: number }> {
 
     /** The latest state. Change it only through `change` or `changeLater`. */
     read(): Readonly<T> {
-        if (!this.saving && this.written === this.changed && this.stamp() !== this.seen) this.reload();
+        if (this.written === this.changed && this.stamp() !== this.seen) this.reload();
         return this.state;
     }
 
     /** Runs `fn` on the latest state and saves what it changed. When `fn` or the save throws, nothing changes. */
     change<R>(fn: (state: T) => R): R {
+        this.lock();
         this.read();
         try {
             // The changes that wait for a save go first, so a throw takes back only this one.
@@ -55,6 +67,8 @@ export class StateFile<T extends { format: number }> {
         } catch (error: unknown) {
             this.rollBack(error);
             throw error;
+        } finally {
+            this.unlockWhenSaved();
         }
     }
 
@@ -64,8 +78,15 @@ export class StateFile<T extends { format: number }> {
      * back to what the file holds, and `saved` rejects.
      */
     changeLater<R>(fn: (state: T) => R): R {
+        this.lock();
         this.read();
-        const result = fn(this.state);
+        let result: R;
+        try {
+            result = fn(this.state);
+        } catch (error: unknown) {
+            this.unlockWhenSaved();
+            throw error;
+        }
         this.changed++;
         void this.saveSoon();
         return result;
@@ -120,6 +141,7 @@ export class StateFile<T extends { format: number }> {
             }
         } finally {
             this.saving = false;
+            this.unlockWhenSaved();
         }
     }
 
@@ -137,7 +159,6 @@ export class StateFile<T extends { format: number }> {
                 }
                 at += buffer.length;
                 await new Promise<void>((resolve) => setImmediate(resolve));
-                if (generation !== this.generation) return false;
             }
             await file.close();
             if (generation !== this.generation) return false;
@@ -152,6 +173,55 @@ export class StateFile<T extends { format: number }> {
         }
     }
 
+    /**
+     * Takes `${path}.lock`. When another StateFile in this process holds it, that one saves its
+     * changes at once and lets go; when another process holds it, this waits for that process.
+     */
+    private lock(): void {
+        if (this.held) return;
+        holders.get(this.path)?.saveAndUnlock();
+        const lock = `${this.path}.lock`;
+        const deadline = Date.now() + LOCK_WAIT_MS;
+        // The lock appears with the pid already in it, so no process sees it without one.
+        const mine = `${lock}.${process.pid}.tmp`;
+        writeFileSync(mine, String(process.pid));
+        try {
+            for (;;) {
+                if (taken(mine, lock)) break;
+                const pid = holder(lock);
+                if (pid === undefined) continue;
+                if (!alive(pid)) {
+                    rmSync(lock, { force: true });
+                } else if (Date.now() > deadline) {
+                    throw new Error(`fake-drive: process ${pid} held ${lock} for more than ${LOCK_WAIT_MS} ms`);
+                } else {
+                    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2);
+                }
+            }
+        } finally {
+            rmSync(mine, { force: true });
+        }
+        this.held = true;
+        holders.set(this.path, this as StateFile<{ format: number }>);
+    }
+
+    /** Lets go of the lock once the file holds every change. A save still under way was overtaken, so it does not land. */
+    private unlockWhenSaved(): void {
+        if (this.held && this.written >= this.changed) this.unlock();
+    }
+
+    private saveAndUnlock(): void {
+        if (this.written < this.changed) this.save();
+        this.unlock();
+    }
+
+    private unlock(): void {
+        if (!this.held) return;
+        this.held = false;
+        holders.delete(this.path);
+        rmSync(`${this.path}.lock`, { force: true });
+    }
+
     /** The file now holds the first `upTo` changes. */
     private landed(upTo: number): void {
         this.written = Math.max(this.written, upTo);
@@ -164,6 +234,37 @@ export class StateFile<T extends { format: number }> {
     private stamp(): string | undefined {
         const stat = statSync(this.path, { throwIfNoEntry: false });
         return stat && `${stat.ino}:${stat.mtimeMs}:${stat.size}`;
+    }
+}
+
+/** Links `mine` as `lock`; false when `lock` is there already. */
+function taken(mine: string, lock: string): boolean {
+    try {
+        linkSync(mine, lock);
+        return true;
+    } catch (error: unknown) {
+        if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false;
+        throw error;
+    }
+}
+
+/** The process that holds `lock`, or undefined when no one holds it now. */
+function holder(lock: string): number | undefined {
+    try {
+        return Number(readFileSync(lock, 'utf8'));
+    } catch (error: unknown) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+        throw error;
+    }
+}
+
+/** Whether process `pid` still runs. */
+function alive(pid: number): boolean {
+    try {
+        process.kill(pid, 0);
+        return true;
+    } catch (error: unknown) {
+        return (error as NodeJS.ErrnoException).code === 'EPERM';
     }
 }
 
