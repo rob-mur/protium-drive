@@ -241,3 +241,206 @@ describe('EventWatcher', () => {
         expect(s.timers).toHaveLength(1);
     });
 });
+
+describe('EventWatcher over the serve’s own uploads', () => {
+    const body = () =>
+        new ReadableStream<Uint8Array>({
+            start(controller) {
+                controller.enqueue(new TextEncoder().encode('sand and sea'));
+                controller.close();
+            },
+        });
+
+    function file(uid: string, name: string, parentUid: string): NodeEntity {
+        return {
+            ...node(uid, name, parentUid),
+            type: NodeType.File,
+            activeRevision: { uid: `${uid}-rev`, claimedSize: 12, claimedModificationTime: undefined, claimedDigests: {} },
+        } as NodeEntity;
+    }
+
+    /** A Drive in memory that other clients can change, whose uploads the serve makes, and whose events the test sets. */
+    function setup() {
+        const nodes = new Map<string, NodeEntity>([
+            ['root', node('root', 'My files')],
+            ['photos', node('photos', 'Photos', 'root')],
+            ['videos', node('videos', 'Videos', 'root')],
+            ['beach', file('beach', 'beach.jpg', 'photos')],
+        ]);
+        const calls = { listed: [] as string[], iterated: [] as (string | undefined)[], fetched: [] as string[][] };
+        let events: DriveEvent[] = [];
+        let poll: (scope: string) => Promise<void> = async () => {};
+        let fetchError: unknown;
+        const uploader = (uid: string) => ({
+            uploadFromStream: async (stream: ReadableStream<Uint8Array>) => {
+                await new Response(stream).arrayBuffer();
+                return { completion: async () => ({ nodeUid: uid, nodeRevisionUid: `${uid}-rev2` }) };
+            },
+        });
+        const sdk = {
+            getMyFilesRootFolder: async () => nodes.get('root')!,
+            iterateFolderChildrenNodeUids: async function* (parent: string) {
+                calls.listed.push(parent);
+                for (const child of nodes.values()) {
+                    if (child.parentUid === parent) yield child.uid;
+                }
+            },
+            iterateNodes: async function* (uids: string[]) {
+                calls.fetched.push([...uids]);
+                if (fetchError) throw fetchError;
+                for (const uid of uids) yield nodes.get(uid) ?? { missingUid: uid };
+            },
+            getNode: async (uid: string) => nodes.get(uid)!,
+            getFileUploader: async (parent: string, name: string) => {
+                const uid = `new-${name}`;
+                nodes.set(uid, file(uid, name, parent));
+                return uploader(uid);
+            },
+            getFileRevisionUploader: async (uid: string) => uploader(uid),
+            getEventScheduler: async (callback: (scope: string) => Promise<void>) => {
+                poll = callback;
+                return { addScope() {}, removeScope() {} };
+            },
+            iterateEvents: async function* (_scope: string, last?: string) {
+                calls.iterated.push(last);
+                yield* events;
+            },
+        } as unknown as DriveSdk;
+        const tree = new DriveTree(sdk, logger, new Backoff());
+        const watcher = new EventWatcher(sdk, tree, logger, { authProblem: () => undefined });
+        const names = async (folder: string[]) => (await tree.list((await tree.stat(folder))!)).map((entry) => entry.name).sort();
+        return {
+            nodes,
+            calls,
+            tree,
+            watcher,
+            names,
+            upload: (name: string) => tree.upload(['Photos'], name, body(), { size: 12, mediaType: 'image/jpeg' }),
+            poll: async (next: DriveEvent[]) => {
+                events = next;
+                await poll('scope-1');
+            },
+            failFetch: (error: unknown) => (fetchError = error),
+        };
+    }
+
+    const updated = (eventId: string, nodeUid: string, parentNodeUid: string, isTrashed = false): DriveEvent => ({
+        type: DriveEventType.NodeUpdated,
+        nodeUid,
+        parentNodeUid,
+        isTrashed,
+        isShared: false,
+        treeEventScopeId: 'scope-1',
+        eventId,
+    });
+
+    test('the event of the serve’s own upload keeps the folder’s listing, so the folder is not listed again', async () => {
+        const s = setup();
+        await s.watcher.start();
+        expect(await s.names(['Photos'])).toEqual(['beach.jpg']);
+        const { entry } = await s.upload('snow.jpg');
+        await s.poll([created('1', entry.uid, 'photos')]);
+        expect(await s.names(['Photos'])).toEqual(['beach.jpg', 'snow.jpg']);
+        expect(s.calls.listed).toEqual(['root', 'photos']);
+        expect(s.watcher.lastEventId).toBe('1');
+    });
+
+    test('a new revision’s event keeps the listing too, and so do later events for the same upload', async () => {
+        const s = setup();
+        await s.watcher.start();
+        await s.names(['Photos']);
+        await s.upload('beach.jpg');
+        await s.poll([updated('1', 'beach', 'photos')]);
+        const { entry } = await s.upload('snow.jpg');
+        await s.poll([created('2', entry.uid, 'photos'), updated('3', entry.uid, 'photos')]);
+        expect(await s.names(['Photos'])).toEqual(['beach.jpg', 'snow.jpg']);
+        expect(s.calls.listed).toEqual(['root', 'photos']);
+    });
+
+    test('the serve fetches every uploaded node the poll’s events name in one call, and no other node', async () => {
+        const s = setup();
+        await s.watcher.start();
+        await s.names(['Photos']);
+        const fetchedBefore = s.calls.fetched.length;
+        const snow = (await s.upload('snow.jpg')).entry.uid;
+        const hill = (await s.upload('hill.jpg')).entry.uid;
+        await s.poll([created('1', snow, 'photos'), created('2', hill, 'photos'), created('3', 'elsewhere', 'videos')]);
+        expect(s.calls.fetched.slice(fetchedBefore)).toEqual([[snow, hill]]);
+    });
+
+    test('a file the serve uploaded and another client trashes goes from the listing', async () => {
+        const s = setup();
+        await s.watcher.start();
+        await s.names(['Photos']);
+        const { entry } = await s.upload('snow.jpg');
+        s.nodes.set(entry.uid, { ...s.nodes.get(entry.uid)!, trashTime: new Date(1) } as NodeEntity);
+        await s.poll([created('1', entry.uid, 'photos'), updated('2', entry.uid, 'photos', true)]);
+        expect(await s.names(['Photos'])).toEqual(['beach.jpg']);
+    });
+
+    test('a file the serve uploaded and another client renames shows only its new name', async () => {
+        const s = setup();
+        await s.watcher.start();
+        await s.names(['Photos']);
+        const { entry } = await s.upload('snow.jpg');
+        s.nodes.set(entry.uid, file(entry.uid, 'ice.jpg', 'photos'));
+        await s.poll([updated('1', entry.uid, 'photos')]);
+        expect(await s.names(['Photos'])).toEqual(['beach.jpg', 'ice.jpg']);
+    });
+
+    test('a file the serve uploaded and another client moves leaves the old folder and shows in the new one', async () => {
+        const s = setup();
+        await s.watcher.start();
+        await s.names(['Photos']);
+        await s.names(['Videos']);
+        const { entry } = await s.upload('snow.jpg');
+        s.nodes.set(entry.uid, file(entry.uid, 'snow.jpg', 'videos'));
+        await s.poll([updated('1', entry.uid, 'videos')]);
+        expect(await s.names(['Photos'])).toEqual(['beach.jpg']);
+        expect(await s.names(['Videos'])).toEqual(['snow.jpg']);
+        // Once moved, it is no longer the serve's upload into Photos: a later event drops as any other does.
+        s.nodes.set(entry.uid, file(entry.uid, 'snow.jpg', 'photos'));
+        await s.poll([updated('2', entry.uid, 'photos')]);
+        expect(await s.names(['Photos'])).toEqual(['beach.jpg', 'snow.jpg']);
+    });
+
+    test('a file the serve uploaded and another client deletes for good goes from the listing', async () => {
+        const s = setup();
+        await s.watcher.start();
+        await s.names(['Photos']);
+        const { entry } = await s.upload('snow.jpg');
+        s.nodes.delete(entry.uid);
+        await s.poll([{ type: DriveEventType.NodeDeleted, nodeUid: entry.uid, parentNodeUid: 'photos', treeEventScopeId: 'scope-1', eventId: '1' }]);
+        expect(await s.names(['Photos'])).toEqual(['beach.jpg']);
+    });
+
+    test('a fetch that fails leaves the last event id, so the next poll reads the same events again', async () => {
+        const s = setup();
+        await s.watcher.start();
+        await s.poll([{ type: DriveEventType.FastForward, treeEventScopeId: 'scope-1', eventId: '5' }]);
+        await s.names(['Photos']);
+        const { entry } = await s.upload('snow.jpg');
+        s.failFetch(new Error('boom'));
+        await s.poll([created('6', entry.uid, 'photos')]);
+        expect(s.watcher.lastEventId).toBe('5');
+        s.failFetch(undefined);
+        await s.poll([created('6', entry.uid, 'photos')]);
+        expect(s.calls.iterated).toEqual([undefined, '5', '5']);
+        expect(s.watcher.lastEventId).toBe('6');
+        expect(await s.names(['Photos'])).toEqual(['beach.jpg', 'snow.jpg']);
+    });
+
+    test('a tree refresh forgets the uploads, so a later event for one drops the listing as any other does', async () => {
+        const s = setup();
+        await s.watcher.start();
+        await s.names(['Photos']);
+        const { entry } = await s.upload('snow.jpg');
+        await s.poll([{ type: DriveEventType.TreeRefresh, treeEventScopeId: 'scope-1', eventId: '1' }]);
+        await s.names(['Photos']);
+        const fetchedBefore = s.calls.fetched.length;
+        await s.poll([updated('2', entry.uid, 'photos')]);
+        await s.names(['Photos']);
+        expect(s.calls.listed).toEqual(['root', 'photos', 'root', 'photos', 'photos']);
+        expect(s.calls.fetched.length).toBe(fetchedBefore + 1);
+    });
+});

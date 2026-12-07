@@ -62,6 +62,8 @@ export class DriveTree {
     private readonly listings = new Map<string, Promise<Listing>>();
     /** The listings that finished loading, by the promise `listings` holds for them. */
     private readonly loaded = new WeakMap<Promise<Listing>, Listing>();
+    /** The files this serve uploaded, by UID, with the folder each went into. */
+    private readonly uploaded = new Map<string, string>();
     private myFilesRoot?: Entry;
     private pendingRestore?: ListingSnapshot;
     private restoredFrom?: string;
@@ -378,6 +380,7 @@ export class DriveTree {
         } else {
             this.listings.delete(parent.uid);
         }
+        this.uploaded.set(entry.uid, parent.uid);
         return { entry, created: !existing };
     }
 
@@ -471,9 +474,49 @@ export class DriveTree {
         }
     }
 
-    /** Drops every cached listing. */
+    /** Drops every cached listing, and forgets which files this serve uploaded. */
     clear(): void {
         this.listings.clear();
+        this.uploaded.clear();
+    }
+
+    /**
+     * Brings the files this serve uploaded, of these nodes, into their folders' loaded listings
+     * from a fresh fetch of each, in one call. Returns the UIDs it brought in: their Drive events
+     * need not drop a listing, because the listing is already true for them. A file that is now
+     * trashed, gone, unservable or in another folder is forgotten and not returned, so its events
+     * drop listings as any other node's do. A failed fetch throws, and changes nothing.
+     */
+    async refreshUploads(nodeUids: Iterable<string>): Promise<Set<string>> {
+        const ours = [...new Set(nodeUids)].filter((uid) => this.uploaded.has(uid));
+        const fetched = new Map<string, Entry | undefined>();
+        if (ours.length > 0) {
+            for await (const node of this.sdk.iterateNodes(ours)) {
+                if ('missingUid' in node) {
+                    fetched.set(node.missingUid, undefined);
+                    continue;
+                }
+                const entry = toEntry(node);
+                fetched.set(node.uid, isSkipped(entry) ? undefined : entry);
+            }
+        }
+        const kept = new Set<string>();
+        for (const uid of ours) {
+            const folderUid = this.uploaded.get(uid);
+            const entry = fetched.get(uid);
+            const pending = folderUid === undefined ? undefined : this.listings.get(folderUid);
+            const listing = pending && this.loaded.get(pending);
+            if (!entry || entry.parentUid !== folderUid || !listing) {
+                this.uploaded.delete(uid);
+                continue;
+            }
+            for (const [name, held] of listing) {
+                if (held.uid === uid) listing.delete(name);
+            }
+            listing.set(entry.name, entry);
+            kept.add(uid);
+        }
+        return kept;
     }
 
     /** Forgets the cached views a trashed entry takes part in: its own folder, and its parent's. */

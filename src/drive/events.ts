@@ -24,7 +24,9 @@ export type EventWatcherOptions = {
  * on its own timer. Each call reads only the events since the last one: a node event drops the
  * node's own listing, its parent's, and any other listing that holds it (a move names only the
  * new parent); a tree refresh or removal, and the first poll's
- * fast-forward, drop them all. Over listings a previous serve saved, the first call reads from
+ * fast-forward, drop them all. A file this serve uploaded is the exception: the poll fetches
+ * it once, and while it stays in the folder it went into, the listing takes it in place, so
+ * the serve's own upload does not make the folder list again. Over listings a previous serve saved, the first call reads from
  * the event they were saved at instead, so it drops only what changed since. A poll during a
  * rate-limit pause, or without a session, reads nothing. A start that fails (Proton down, no
  * session yet) is retried every 60 s.
@@ -91,8 +93,14 @@ export class EventWatcher {
         }
         try {
             await this.tree.backoff.run(async () => {
+                const events: DriveEvent[] = [];
                 for await (const event of this.sdk.iterateEvents(_scopeId, this.eventId)) {
-                    this.apply(event);
+                    events.push(event);
+                }
+                // A failed fetch throws before any event applies, so the next poll reads them all again.
+                const kept = await this.tree.refreshUploads(events.flatMap((event) => ('nodeUid' in event ? [event.nodeUid] : [])));
+                for (const event of events) {
+                    this.apply(event, kept);
                     this.eventId = event.eventId;
                 }
             });
@@ -101,11 +109,14 @@ export class EventWatcher {
         }
     }
 
-    private apply(event: DriveEvent): void {
+    private apply(event: DriveEvent, kept: Set<string>): void {
         switch (event.type) {
             case DriveEventType.NodeCreated:
             case DriveEventType.NodeUpdated:
             case DriveEventType.NodeDeleted:
+                if (kept.has(event.nodeUid)) {
+                    return;
+                }
                 this.tree.dropListings([event.nodeUid, event.parentNodeUid]);
                 this.tree.dropListingsHolding(event.nodeUid);
                 return;
