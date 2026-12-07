@@ -22,6 +22,8 @@
  *   crypto pool (real-crypto.ts).
  * - With `blockFetchMs` in `DIR/drive.json`, a seekable stream waits that long in real time for
  *   each 4 MiB block that a read of it fetches, as the SDK waits for Proton's block downloads.
+ * - With `callLatencyMs` in `DIR/drive.json`, each SDK call it names waits that long in real time
+ *   before it answers, as a call waits for Proton's API (`{ "getNode": 80, "uploadFromStream": 2400 }`).
  * - `stop()` closes the control channel and ends any crypto workers the client started. The
  *   Drive's state is already in `DIR`.
  *

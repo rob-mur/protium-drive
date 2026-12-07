@@ -12,6 +12,8 @@
  * `DIR` see one Drive:
  * - `DIR/drive.json`: the nodes, their revisions and the Drive events (format below, `DriveState`).
  *   Every change rewrites it atomically, and every call reloads it when another process changed it.
+ *   A change through the SDK surface rewrites it a slice at a time, so a large Drive does not
+ *   hold the event loop, and its call answers once the file holds it.
  * - `DIR/blobs/<sha256>`: the content of each revision, by its SHA-256.
  *
  * The state format is the seed format. To seed a Drive before the binary starts, open it with
@@ -48,7 +50,7 @@ import {
 } from '@protontech/drive-sdk';
 
 import { type Clock, FakeClock, type TimerHandle } from './clock.ts';
-import { type Fault, faultError, type FaultKind, type Faults, type Operation } from './faults.ts';
+import { type Fault, faultError, type FaultKind, type Faults, type Operation, OPERATIONS } from './faults.ts';
 import { armoredNodeKey, type NodeKeyKind, nodeKeyVersion } from './node-keys.ts';
 import { DECRYPTION_CONCURRENCY, mapConcurrently, RealCrypto } from './real-crypto.ts';
 import type { Requirements, ResponseHook } from './requirements.ts';
@@ -103,7 +105,16 @@ export type DriveState = {
      * fetches, as the SDK waits for a block's token and its download. Absent: no wait.
      */
     blockFetchMs?: number;
+    /**
+     * Wall-clock milliseconds each SDK call waits before it answers, by its name, as a call to
+     * Proton's API waits for its round trip. `uploadFromStream` waits before the Drive holds the
+     * file. A call that is absent does not wait.
+     */
+    callLatencyMs?: Partial<Record<LatentCall, number>>;
 };
+
+/** The calls `DriveState.callLatencyMs` can slow: every SDK method, and an upload's stream. */
+export type LatentCall = Operation | 'uploadFromStream';
 
 export type NodeRecord = {
     uid: string;
@@ -227,6 +238,29 @@ export class FakeDrive {
         return this.state.blockFetchMs ?? 0;
     }
 
+    /**
+     * What the SDK call `call` waits before it answers (`DriveState.callLatencyMs`), in ms. Throws,
+     * naming it, when `callLatencyMs` holds a call the SDK does not have or a time that is not 0 or more.
+     */
+    latencyMs(call: LatentCall): number {
+        this.sync();
+        const latencies: Record<string, unknown> = this.state.callLatencyMs ?? {};
+        for (const [name, ms] of Object.entries(latencies)) {
+            if (name !== 'uploadFromStream' && !OPERATIONS.includes(name as Operation)) {
+                throw new ValidationError(`fake-drive: callLatencyMs names ${name}, which is not an SDK call`);
+            }
+            if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) {
+                throw new ValidationError(`fake-drive: callLatencyMs gives ${name} ${String(ms)}, not a time of 0 ms or more`);
+            }
+        }
+        return (latencies[call] as number | undefined) ?? 0;
+    }
+
+    /** Resolves once drive.json holds every change made so far through the SDK surface. */
+    saved(): Promise<void> {
+        return this.file.saved();
+    }
+
     // --- reads, for the control channel ------------------------------------
 
     /** The node at `path` (`/`-separated names from My files; trashed nodes take no path). */
@@ -316,13 +350,14 @@ export class FakeDrive {
 
     rename(path: string, newName: string): string {
         this.sync();
-        return this.renameNode(this.resolve(path).uid, newName);
+        const uid = this.resolve(path).uid;
+        return this.change(() => this.renamed(uid, newName));
     }
 
     trash(path: string): string {
         this.sync();
         const uid = this.resolve(path).uid;
-        this.trashNode(uid);
+        this.change(() => this.trashIn(uid));
         return uid;
     }
 
@@ -356,7 +391,7 @@ export class FakeDrive {
     }
 
     createFolder(parentUid: string, name: string, modificationTime?: Date): string {
-        return this.change(() => {
+        return this.changeLater(() => {
             validateName(name);
             this.checkFreeName(parentUid, name);
             const node = this.insert(parentUid, name, 'folder');
@@ -366,7 +401,8 @@ export class FakeDrive {
     }
 
     createFile(parentUid: string, name: string, content: Content): { nodeUid: string; nodeRevisionUid: string } {
-        return this.change(() => {
+        this.writeBlob(content.content);
+        return this.changeLater(() => {
             validateName(name);
             this.checkFreeName(parentUid, name);
             const node = this.insert(parentUid, name, 'file', content);
@@ -375,7 +411,8 @@ export class FakeDrive {
     }
 
     createRevision(uid: string, content: Content): { nodeUid: string; nodeRevisionUid: string } {
-        return this.change(() => {
+        this.writeBlob(content.content);
+        return this.changeLater(() => {
             const node = this.require(uid);
             if (node.type !== 'file') throw new ValidationError(`fake-drive: ${node.name} is not a file`);
             this.appendRevision(node, content);
@@ -385,25 +422,28 @@ export class FakeDrive {
     }
 
     renameNode(uid: string, newName: string): string {
-        return this.change(() => {
-            validateName(newName);
-            const node = this.require(uid);
-            if (uid === this.state.rootUid) throw new ValidationError('fake-drive: Renaming root item is not allowed');
-            if (node.parentUid) {
-                const existing = this.childByName(node.parentUid, newName);
-                if (existing && existing.uid !== uid) {
-                    throw new NodeWithSameNameExistsValidationError('fake-drive: a node with this name already exists', NAME_TAKEN, existing.uid, false);
-                }
+        return this.changeLater(() => this.renamed(uid, newName));
+    }
+
+    /** Renames the node `uid`, or throws before it changes anything. */
+    private renamed(uid: string, newName: string): string {
+        validateName(newName);
+        const node = this.require(uid);
+        if (uid === this.state.rootUid) throw new ValidationError('fake-drive: Renaming root item is not allowed');
+        if (node.parentUid) {
+            const existing = this.childByName(node.parentUid, newName);
+            if (existing && existing.uid !== uid) {
+                throw new NodeWithSameNameExistsValidationError('fake-drive: a node with this name already exists', NAME_TAKEN, existing.uid, false);
             }
-            node.name = newName;
-            node.modified = new Date().toISOString();
-            this.emit(DriveEventType.NodeUpdated, node);
-            return uid;
-        });
+        }
+        node.name = newName;
+        node.modified = new Date().toISOString();
+        this.emit(DriveEventType.NodeUpdated, node);
+        return uid;
     }
 
     moveNode(uid: string, newParentUid: string): void {
-        this.change(() => {
+        this.changeLater(() => {
             const node = this.require(uid);
             if (uid === this.state.rootUid) throw new ValidationError('fake-drive: My files cannot be moved');
             for (let at: NodeRecord | undefined = this.require(newParentUid); at; at = at.parentUid ? this.state.nodes[at.parentUid] : undefined) {
@@ -417,12 +457,15 @@ export class FakeDrive {
     }
 
     trashNode(uid: string): void {
-        this.change(() => {
-            const node = this.require(uid);
-            if (uid === this.state.rootUid) throw new ValidationError('fake-drive: My files cannot be trashed');
-            node.trashed = new Date().toISOString();
-            this.emit(DriveEventType.NodeUpdated, node);
-        });
+        this.changeLater(() => this.trashIn(uid));
+    }
+
+    /** Trashes the node `uid`, or throws before it changes anything. */
+    private trashIn(uid: string): void {
+        const node = this.require(uid);
+        if (uid === this.state.rootUid) throw new ValidationError('fake-drive: My files cannot be trashed');
+        node.trashed = new Date().toISOString();
+        this.emit(DriveEventType.NodeUpdated, node);
     }
 
     latestEventId(): string {
@@ -440,6 +483,17 @@ export class FakeDrive {
     /** Runs `fn` on the latest state and saves what it changed. When `fn` or the save throws, nothing changes. */
     private change<T>(fn: () => T): T {
         return this.file.change((state) => {
+            this.state = state;
+            return fn();
+        });
+    }
+
+    /**
+     * Runs `fn` on the latest state and starts to save what it changed, a slice at a time, as the
+     * SDK surface's calls do (`saved` waits for it). `fn` must throw before it changes anything.
+     */
+    private changeLater<T>(fn: () => T): T {
+        return this.file.changeLater((state) => {
             this.state = state;
             return fn();
         });
@@ -647,7 +701,9 @@ export class FakeDriveClient implements SdkSurface {
     async createFolder(parent: NodeOrUid, name: string, modificationTime?: Date): Promise<NodeEntity> {
         this.count('createFolder');
         await this.enter('createFolder', ...this.created(uidOf(parent), name));
-        return this.entity(this.drive.createFolder(uidOf(parent), name, modificationTime));
+        const uid = this.drive.createFolder(uidOf(parent), name, modificationTime);
+        await this.drive.saved();
+        return this.entity(uid);
     }
 
     async getFileUploader(parent: NodeOrUid, name: string, metadata: UploadMetadata, signal?: AbortSignal): Promise<FileUploader> {
@@ -657,7 +713,7 @@ export class FakeDriveClient implements SdkSurface {
         await this.waitIfHeld(fault, signal);
         validateName(name);
         this.drive.checkFreeName(parentUid, name);
-        return uploader(metadata, signal, (content) => this.drive.createFile(parentUid, name, content), this.upload(fault));
+        return uploader(metadata, signal, (content) => this.saved(this.drive.createFile(parentUid, name, content)), this.upload(fault));
     }
 
     async getFileRevisionUploader(uid: NodeOrUid, metadata: UploadMetadata, signal?: AbortSignal): Promise<FileUploader> {
@@ -666,7 +722,7 @@ export class FakeDriveClient implements SdkSurface {
         const fault = await this.enter('getFileRevisionUploader', this.drive.pathOfUid(nodeUid));
         await this.waitIfHeld(fault, signal);
         this.requireRecord(nodeUid);
-        return uploader(metadata, signal, (content) => this.drive.createRevision(nodeUid, content), this.upload(fault));
+        return uploader(metadata, signal, (content) => this.saved(this.drive.createRevision(nodeUid, content)), this.upload(fault));
     }
 
     async getFileDownloader(uid: NodeOrUid, signal?: AbortSignal): Promise<FileDownloader> {
@@ -707,6 +763,7 @@ export class FakeDriveClient implements SdkSurface {
         for (const uid of uids.map(uidOf)) {
             try {
                 this.drive.trashNode(uid);
+                await this.drive.saved();
                 yield { uid, ok: true };
             } catch (error: unknown) {
                 yield { uid, ok: false, error: error as Error };
@@ -720,6 +777,7 @@ export class FakeDriveClient implements SdkSurface {
         for (const uid of uids.map(uidOf)) {
             try {
                 this.drive.moveNode(uid, uidOf(newParent));
+                await this.drive.saved();
                 yield { uid, ok: true };
             } catch (error: unknown) {
                 yield { uid, ok: false, error: error as Error };
@@ -730,7 +788,9 @@ export class FakeDriveClient implements SdkSurface {
     async renameNode(uid: NodeOrUid, newName: string): Promise<NodeEntity> {
         this.count('renameNode');
         await this.enter('renameNode', this.drive.pathOfUid(uidOf(uid)));
-        return this.entity(this.drive.renameNode(uidOf(uid), newName));
+        const renamed = this.drive.renameNode(uidOf(uid), newName);
+        await this.drive.saved();
+        return this.entity(renamed);
     }
 
     async getEventScheduler(callback: (scopeId: string) => Promise<void>): Promise<EventScheduler> {
@@ -760,6 +820,7 @@ export class FakeDriveClient implements SdkSurface {
      * and the upload kinds) is returned.
      */
     private async enter(operation: Operation, ...targets: (string | undefined)[]): Promise<Fault | undefined> {
+        await wait(this.drive.latencyMs(operation));
         await this.options.account?.authorize();
         await this.respond(operation);
         const fault = this.options.faults?.take(operation, targets);
@@ -782,9 +843,21 @@ export class FakeDriveClient implements SdkSurface {
         return [parent, parent === undefined ? undefined : parent ? `${parent}/${name}` : name];
     }
 
-    /** What an upload needs besides its content: its fault, the clock, and how to count its start. */
+    /** What an upload needs besides its content: its fault, the clock, its latency, and how to count its start. */
     private upload(fault: Fault | undefined): UploadSetting {
-        return { fault, clock: this.options.clock, started: () => this.count('uploadFromStream'), ended: () => this.uploadEnded() };
+        return {
+            fault,
+            clock: this.options.clock,
+            latencyMs: () => this.drive.latencyMs('uploadFromStream'),
+            started: () => this.count('uploadFromStream'),
+            ended: () => this.uploadEnded(),
+        };
+    }
+
+    /** `result`, once drive.json holds the change that made it. */
+    private async saved<T>(result: T): Promise<T> {
+        await this.drive.saved();
+        return result;
     }
 
     /**
@@ -948,13 +1021,13 @@ const ACTED_ON: ReadonlySet<FaultKind> = new Set(['integrity', 'upload-part-way'
 export const SLOW_UPLOAD_STEPS = 10;
 export const SLOW_UPLOAD_STEP_MS = 60_000;
 
-type UploadSetting = { fault?: Fault; clock?: Clock; started: () => void; ended: () => void };
+type UploadSetting = { fault?: Fault; clock?: Clock; latencyMs: () => number; started: () => void; ended: () => void };
 
 function uploader(
     metadata: UploadMetadata,
     signal: AbortSignal | undefined,
-    commit: (content: Content) => { nodeUid: string; nodeRevisionUid: string },
-    { fault, clock, started, ended }: UploadSetting,
+    commit: (content: Content) => Promise<{ nodeUid: string; nodeRevisionUid: string }>,
+    { fault, clock, latencyMs, started, ended }: UploadSetting,
 ): FileUploader {
     const upload = async (stream: ReadableStream, onProgress?: (uploadedBytes: number) => void): Promise<UploadController> => {
         started();
@@ -987,6 +1060,7 @@ function uploader(
             } else {
                 onProgress?.(content.length);
             }
+            await wait(latencyMs());
             if (signal?.aborted) throw new AbortError('fake-drive: upload aborted');
             if (metadata.expectedSize !== null && content.length !== metadata.expectedSize) {
                 throw new IntegrityError(`fake-drive: expected ${metadata.expectedSize} bytes, got ${content.length}`);
@@ -1001,6 +1075,11 @@ function uploader(
         uploadFromStream: (stream, _thumbnails, onProgress) => upload(stream, onProgress),
         uploadFromFile: (file, _thumbnails, onProgress) => upload(file.stream(), onProgress),
     };
+}
+
+/** Resolves after `ms` of wall-clock time; at once when `ms` is 0. */
+async function wait(ms: number): Promise<void> {
+    if (ms > 0) await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 /**
