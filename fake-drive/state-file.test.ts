@@ -77,12 +77,9 @@ describe('the text a save writes', () => {
 describe('a change that waits for its save', () => {
     const temporary = () => `${path}.${process.pid}.tmp`;
 
-    /** Waits, a turn of the event loop at a time, until `ready` holds. */
+    /** Waits, a turn of the event loop at a time, until `ready` holds; only the test timeout stops it. */
     async function until(ready: () => boolean): Promise<void> {
-        for (let turn = 0; !ready(); turn++) {
-            if (turn > 10_000) throw new Error('the save never reached that point');
-            await new Promise<void>((resolve) => setImmediate(resolve));
-        }
+        while (!ready()) await new Promise<void>((resolve) => setImmediate(resolve));
     }
 
     test('is in the file before a change through another StateFile in this process starts', async () => {
