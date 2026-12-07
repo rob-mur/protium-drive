@@ -152,11 +152,10 @@ describe('a listing save on the fake drive', () => {
         expect((await saved).status).toBe(200);
         const savedAt = performance.now();
 
-        const [, folders, bytes, ms] = await fromLog(/Saved the listings of (\d+) folders to \S+: (\d+) bytes in (\d+) ms/);
+        const [, bytes, ms] = await fromLog(/Saved the listings of \d+ folders to \S+: (\d+) bytes in (\d+) ms/);
         // A probe met the save if it ended after the save started.
         const during = probes.filter((p) => p.end > savedAt - Number(ms));
         const slowest = Math.max(...probes.map((p) => p.took));
-        console.log(`save: ${folders} folders, ${bytes} bytes in ${ms} ms; ${during.length} PROPFINDs during it, slowest ${Math.round(slowest)} ms`);
         // The save covered the whole tree and lasted long enough for requests to meet it.
         expect(Number(bytes)).toBeGreaterThan(MIN_SAVE_BYTES);
         expect(during.length).toBeGreaterThanOrEqual(3);
