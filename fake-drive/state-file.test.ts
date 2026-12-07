@@ -77,7 +77,7 @@ describe('the text a save writes', () => {
 describe('a change that waits for its save', () => {
     const temporary = () => `${path}.${process.pid}.tmp`;
 
-    /** Waits, a turn of the event loop at a time, until `ready` holds; only the test timeout stops it. */
+    /** Waits, a turn of the event loop at a time, until `ready` holds. */
     async function until(ready: () => boolean): Promise<void> {
         while (!ready()) await new Promise<void>((resolve) => setImmediate(resolve));
     }
