@@ -28,11 +28,13 @@ const REMOTE = 'pdm';
 /**
  * The rclone settings the suite tests that a user cannot change, as [flag, value] pairs. A flag
  * with no value is a switch. The short attribute timeout lets another device's changes show; the
- * directory cache time, the cache size and the cache folder are in {@link CacheSettings}.
+ * directory cache time, the cache size and the cache folder are in {@link CacheSettings}. The
+ * write-back wait is short because rclone restarts it each time a program opens the file again,
+ * as a file manager does right after a copy (#237).
  */
 export const RCLONE_SETTINGS: readonly (readonly [string, string?])[] = [
     ['--vfs-cache-mode', 'full'],
-    ['--vfs-write-back', '5s'],
+    ['--vfs-write-back', '2s'],
     ['--attr-timeout', '1s'],
     ['--no-modtime'],
     ['--no-checksum'],
