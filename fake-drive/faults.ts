@@ -48,7 +48,7 @@ export class FaultError extends Error {
     override name = 'FaultError';
 }
 
-const OPERATIONS: readonly Operation[] = [
+export const OPERATIONS: readonly Operation[] = [
     'getMyFilesRootFolder',
     'iterateFolderChildrenNodeUids',
     'iterateNodes',

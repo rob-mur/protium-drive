@@ -736,3 +736,133 @@ describe('a change that fails', () => {
         expect(await events(since)).toEqual([]);
     });
 });
+
+describe('with call latency', () => {
+    const LATENCY_MS = 200;
+
+    /** Sets `callLatencyMs` in `drive.json`, as a seed writes it. */
+    function latency(callLatencyMs: Record<string, number>): void {
+        const path = join(dir, 'drive.json');
+        writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, 'utf8')), callLatencyMs }));
+    }
+
+    async function timed(work: () => Promise<unknown>): Promise<number> {
+        const began = performance.now();
+        await work();
+        return performance.now() - began;
+    }
+
+    test('a call waits its latency in real time, and a call with none set does not wait', async () => {
+        const uid = drive.add('a.txt', { type: 'file', content: bytes('a') });
+        latency({ getNode: LATENCY_MS });
+        const slow = await timed(() => client.getNode(uid));
+        expect(slow).toBeGreaterThanOrEqual(LATENCY_MS - 5);
+        expect(slow).toBeLessThan(3 * LATENCY_MS);
+        expect(await timed(() => client.getMyFilesRootFolder())).toBeLessThan(LATENCY_MS / 2);
+    });
+
+    test('calls at the same time wait their latency at the same time', async () => {
+        const uid = drive.add('a.txt', { type: 'file', content: bytes('a') });
+        latency({ getNode: LATENCY_MS });
+        const ms = await timed(() => Promise.all([1, 2, 3, 4].map(() => client.getNode(uid))));
+        expect(ms).toBeGreaterThanOrEqual(LATENCY_MS - 5);
+        expect(ms).toBeLessThan(2 * LATENCY_MS);
+    });
+
+    test('an upload waits the uploadFromStream latency before the Drive holds the file', async () => {
+        latency({ uploadFromStream: LATENCY_MS });
+        const root = await client.getMyFilesRootFolder();
+        const uploader = await client.getFileUploader(root.uid, 'a.txt', { mediaType: 'text/plain', expectedSize: 1 });
+        const began = performance.now();
+        const controller = await uploader.uploadFromStream(new Blob(['a']).stream(), []);
+        await new Promise((resolve) => setTimeout(resolve, LATENCY_MS / 2));
+        expect(() => drive.nodeAt('a.txt')).toThrow(NoSuchNodeError);
+        await controller.completion();
+        expect(performance.now() - began).toBeGreaterThanOrEqual(LATENCY_MS - 5);
+        expect(text(drive.content('a.txt'))).toBe('a');
+    });
+
+    test('a call name the SDK does not have, or a negative latency, fails each call and names it', async () => {
+        latency({ getNod: 10 });
+        await expect(client.getMyFilesRootFolder()).rejects.toThrow('getNod');
+        latency({ getNode: -1 });
+        await expect(client.getMyFilesRootFolder()).rejects.toThrow('getNode');
+    });
+});
+
+describe('a save through the SDK', () => {
+    const NODES = 100_000;
+
+    /** Gives the Drive `NODES` folders in My files, written as a seed writes them. */
+    function bigDrive(): void {
+        const path = join(dir, 'drive.json');
+        const state = JSON.parse(readFileSync(path, 'utf8'));
+        const now = new Date().toISOString();
+        for (let i = 0; i < NODES; i++) {
+            const uid = `${SCOPE_ID}~link-${state.nextId++}`;
+            state.nodes[uid] = { uid, parentUid: state.rootUid, name: `folder-${i}`, type: 'folder', created: now, modified: now, revisions: [] };
+        }
+        writeFileSync(path, JSON.stringify(state));
+    }
+
+    /** The longest time the event loop went without running a timer while `work` ran, in ms. */
+    async function longestStall(work: () => Promise<unknown>): Promise<number> {
+        let longest = 0;
+        let last = performance.now();
+        let ended: (() => void) | undefined;
+        const tick = () => {
+            const now = performance.now();
+            longest = Math.max(longest, now - last);
+            last = now;
+            if (ended) ended();
+            else setTimeout(tick, 1);
+        };
+        setTimeout(tick, 1);
+        await work();
+        // The tick after the work ends counts the stall the work's last step made.
+        await new Promise<void>((resolve) => (ended = resolve));
+        return longest;
+    }
+
+    const onDisk = () => JSON.parse(readFileSync(join(dir, 'drive.json'), 'utf8')) as { nodes: Record<string, { name: string }> };
+    const namesOnDisk = () => new Set(Object.values(onDisk().nodes).map((node) => node.name));
+
+    /** How long one rewrite of drive.json in a single step takes here and now, in ms. */
+    function oneStepSave(): number {
+        const path = join(dir, 'drive.json');
+        const state: unknown = JSON.parse(readFileSync(path, 'utf8'));
+        const started = performance.now();
+        writeFileSync(`${path}.copy`, JSON.stringify(state));
+        return performance.now() - started;
+    }
+
+    test('hands the event loop back while it rewrites drive.json, and drive.json holds the change once the call answers', async () => {
+        bigDrive();
+        const root = await client.getMyFilesRootFolder();
+        const stall = await longestStall(() => client.createFolder(root.uid, 'Docs'));
+        // Against a rewrite timed on the same machine at the same moment, so a busy machine slows both.
+        expect(stall).toBeLessThan(oneStepSave());
+        expect(namesOnDisk().has('Docs')).toBe(true);
+    });
+
+    test('of many calls at once keeps every change', async () => {
+        const root = await client.getMyFilesRootFolder();
+        const names = Array.from({ length: 20 }, (_, i) => `folder-${i}`);
+        await Promise.all(names.map((name) => client.createFolder(root.uid, name)));
+        const onDiskNames = namesOnDisk();
+        for (const name of names) expect(onDiskNames.has(name)).toBe(true);
+        expect(FakeDrive.open(dir).childUids(root.uid)).toHaveLength(20);
+    });
+
+    test('keeps a change another client makes while it writes', async () => {
+        bigDrive();
+        const root = await client.getMyFilesRootFolder();
+        const creating = client.createFolder(root.uid, 'Docs');
+        drive.add('Other', { type: 'folder' });
+        expect(namesOnDisk().has('Other')).toBe(true);
+        await creating;
+        const names = namesOnDisk();
+        expect(names.has('Docs')).toBe(true);
+        expect(names.has('Other')).toBe(true);
+    });
+});
