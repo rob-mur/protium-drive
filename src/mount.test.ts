@@ -44,7 +44,7 @@ describe('rcloneArgs', () => {
         for (const setting of [
             '--vfs-cache-mode full',
             '--vfs-cache-max-size 6G',
-            '--vfs-write-back 5s',
+            '--vfs-write-back 2s',
             '--dir-cache-time 30s',
             '--attr-timeout 1s',
             '--no-modtime',
