@@ -808,8 +808,8 @@ describe('a save through the SDK', () => {
     /**
      * The sizes of the part-written drive.json that other work saw while `work` ran. A tick runs on
      * each turn of the event loop and notes the size of the temporary file a sliced save writes
-     * (`drive.json.<pid>.tmp` in state-file.ts), so a size other
-     * than 0 and the full size shows that other work ran between two slices of one save.
+     * (`drive.json.<pid>.tmp` in state-file.ts), so a size other than 0 and the full size shows
+     * that other work ran between two slices of one save.
      */
     async function partSizesSeen(work: () => Promise<unknown>): Promise<Set<number>> {
         const temporary = join(dir, `drive.json.${process.pid}.tmp`);
