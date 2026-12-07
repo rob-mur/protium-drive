@@ -402,6 +402,17 @@ describe('EventWatcher over the serve’s own uploads', () => {
         s.nodes.set(entry.uid, file(entry.uid, 'snow.jpg', 'photos'));
         await s.poll([updated('2', entry.uid, 'photos')]);
         expect(await s.names(['Photos'])).toEqual(['beach.jpg', 'snow.jpg']);
+        expect(await s.names(['Videos'])).toEqual([]);
+    });
+
+    test('the event of an upload into a folder whose listing is not loaded applies, and the next list shows the file', async () => {
+        const s = setup();
+        await s.watcher.start();
+        const { entry } = await s.upload('snow.jpg');
+        await s.poll([updated('1', 'beach', 'photos')]);
+        await s.poll([created('2', entry.uid, 'photos')]);
+        expect(s.watcher.lastEventId).toBe('2');
+        expect(await s.names(['Photos'])).toEqual(['beach.jpg', 'snow.jpg']);
     });
 
     test('a file the serve uploaded and another client deletes for good goes from the listing', async () => {
