@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -805,43 +805,39 @@ describe('a save through the SDK', () => {
         writeFileSync(path, JSON.stringify(state));
     }
 
-    /** The longest time the event loop went without running a timer while `work` ran, in ms. */
-    async function longestStall(work: () => Promise<unknown>): Promise<number> {
-        let longest = 0;
-        let last = performance.now();
-        let ended: (() => void) | undefined;
+    /**
+     * The sizes of the part-written drive.json that other work saw while `work` ran. A tick runs on
+     * each turn of the event loop and notes the size of the temporary file a sliced save writes
+     * (`drive.json.<pid>.tmp` in state-file.ts), so a size other
+     * than 0 and the full size shows that other work ran between two slices of one save.
+     */
+    async function partSizesSeen(work: () => Promise<unknown>): Promise<Set<number>> {
+        const temporary = join(dir, `drive.json.${process.pid}.tmp`);
+        const sizes = new Set<number>();
+        let done = false;
         const tick = () => {
-            const now = performance.now();
-            longest = Math.max(longest, now - last);
-            last = now;
-            if (ended) ended();
-            else setTimeout(tick, 1);
+            const size = statSync(temporary, { throwIfNoEntry: false })?.size;
+            if (size !== undefined) sizes.add(size);
+            if (!done) setImmediate(tick);
         };
-        setTimeout(tick, 1);
+        setImmediate(tick);
         await work();
-        // The tick after the work ends counts the stall the work's last step made.
-        await new Promise<void>((resolve) => (ended = resolve));
-        return longest;
+        done = true;
+        const full = statSync(join(dir, 'drive.json')).size;
+        sizes.delete(0);
+        sizes.delete(full);
+        return sizes;
     }
 
     const onDisk = () => JSON.parse(readFileSync(join(dir, 'drive.json'), 'utf8')) as { nodes: Record<string, { name: string }> };
     const namesOnDisk = () => new Set(Object.values(onDisk().nodes).map((node) => node.name));
 
-    /** How long one rewrite of drive.json in a single step takes here and now, in ms. */
-    function oneStepSave(): number {
-        const path = join(dir, 'drive.json');
-        const state: unknown = JSON.parse(readFileSync(path, 'utf8'));
-        const started = performance.now();
-        writeFileSync(`${path}.copy`, JSON.stringify(state));
-        return performance.now() - started;
-    }
-
     test('hands the event loop back while it rewrites drive.json, and drive.json holds the change once the call answers', async () => {
         bigDrive();
         const root = await client.getMyFilesRootFolder();
-        const stall = await longestStall(() => client.createFolder(root.uid, 'Docs'));
-        // Against a rewrite timed on the same machine at the same moment, so a busy machine slows both.
-        expect(stall).toBeLessThan(oneStepSave());
+        const sizes = await partSizesSeen(() => client.createFolder(root.uid, 'Docs'));
+        // A count of what ran, not a time, so a busy machine cannot change the result.
+        expect(sizes.size).toBeGreaterThanOrEqual(2);
         expect(namesOnDisk().has('Docs')).toBe(true);
     });
 
