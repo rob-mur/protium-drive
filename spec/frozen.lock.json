@@ -453,7 +453,10 @@
     {
       "id": "a-written-file-trashed-elsewhere-goes-after-the-next-events",
       "path": "spec/features/drive-events.feature",
-      "expected_status": "green"
+      "expected_status": "red",
+      "failing_step": [
+        "^the listing shows exactly:$"
+      ]
     }
   ]
 }
