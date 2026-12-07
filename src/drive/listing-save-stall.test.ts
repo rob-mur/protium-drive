@@ -93,13 +93,17 @@ async function fromLog(pattern: RegExp): Promise<RegExpMatchArray> {
     throw new Error(`the serve never logged ${pattern}:\n${serveLog.join('')}`);
 }
 
-/** Sends one PROPFIND of `small/` and gives how long the answer took, in ms. */
-async function probe(): Promise<number> {
+/** The 20 MB floor of A6: a smaller file saves too fast for requests to meet the save (#236). */
+const MIN_SAVE_BYTES = 20_000_000;
+
+/** Sends one PROPFIND of `small/` and gives how long the answer took and when it ended, in ms. */
+async function probe(): Promise<{ took: number; end: number }> {
     const start = performance.now();
     const response = await fetch(`${base}/small/`, { method: 'PROPFIND', headers: { Depth: '1' } });
     expect(response.status).toBe(207);
     await response.text();
-    return performance.now() - start;
+    const end = performance.now();
+    return { took: end - start, end };
 }
 
 beforeAll(async () => {
@@ -132,8 +136,9 @@ afterAll(async () => {
 });
 
 describe('a listing save on the fake drive', () => {
-    test(`a save of ${FILES} entries holds up no PROPFIND for more than ${BUDGET_MS} ms`, async () => {
-        // Moving the clock to the save tick returns once the save is done.
+    test(`a save of ${FILES} entries holds up no PROPFIND for ${BUDGET_MS} ms or more`, async () => {
+        // Moving the clock to the save tick can return before the save ends (any new timer ends the wait),
+        // so the probes go on until the serve logs the save too.
         let saving = true;
         const saved = fetch(new URL('clock/advance', control), {
             method: 'POST',
@@ -142,15 +147,19 @@ describe('a listing save on the fake drive', () => {
         }).finally(() => {
             saving = false;
         });
-        const during: number[] = [];
-        while (saving) during.push(await probe());
+        const probes: { took: number; end: number }[] = [];
+        while (saving || !/Saved the listings/.test(serveLog.join(''))) probes.push(await probe());
         expect((await saved).status).toBe(200);
+        const savedAt = performance.now();
 
         const [, folders, bytes, ms] = await fromLog(/Saved the listings of (\d+) folders to \S+: (\d+) bytes in (\d+) ms/);
-        console.log(`save: ${folders} folders, ${bytes} bytes in ${ms} ms; ${during.length} PROPFINDs during it, slowest ${Math.round(Math.max(...during))} ms`);
+        // A probe met the save if it ended after the save started.
+        const during = probes.filter((p) => p.end > savedAt - Number(ms));
+        const slowest = Math.max(...probes.map((p) => p.took));
+        console.log(`save: ${folders} folders, ${bytes} bytes in ${ms} ms; ${during.length} PROPFINDs during it, slowest ${Math.round(slowest)} ms`);
         // The save covered the whole tree and lasted long enough for requests to meet it.
-        expect(Number(bytes)).toBeGreaterThan(FILES * 100);
+        expect(Number(bytes)).toBeGreaterThan(MIN_SAVE_BYTES);
         expect(during.length).toBeGreaterThanOrEqual(3);
-        expect(Math.max(...during)).toBeLessThan(BUDGET_MS);
+        expect(slowest).toBeLessThan(BUDGET_MS);
     }, 120_000);
 });
