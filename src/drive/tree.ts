@@ -489,15 +489,12 @@ export class DriveTree {
      */
     async refreshUploads(nodeUids: Iterable<string>): Promise<Set<string>> {
         const ours = [...new Set(nodeUids)].filter((uid) => this.uploaded.has(uid));
-        const fetched = new Map<string, Entry | undefined>();
+        // A node the Drive no longer has comes back as `{ missingUid }` and stays out of `fetched`, as gone.
+        const fetched = new Map<string, Entry>();
         if (ours.length > 0) {
             for await (const node of this.sdk.iterateNodes(ours)) {
-                if ('missingUid' in node) {
-                    fetched.set(node.missingUid, undefined);
-                    continue;
-                }
-                const entry = toEntry(node);
-                fetched.set(node.uid, isSkipped(entry) ? undefined : entry);
+                const entry = 'missingUid' in node ? undefined : toEntry(node);
+                if (entry && !isSkipped(entry)) fetched.set(entry.uid, entry);
             }
         }
         const kept = new Set<string>();
