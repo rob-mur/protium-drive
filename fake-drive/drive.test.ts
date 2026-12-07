@@ -17,6 +17,7 @@ import {
 
 import { FakeDrive, FakeDriveClient, NoSuchNodeError, SCOPE_ID } from './drive.ts';
 import { armoredNodeKey } from './node-keys.ts';
+import { slices } from './state-file.ts';
 
 let dir: string;
 let drive: FakeDrive;
@@ -806,27 +807,34 @@ describe('a save through the SDK', () => {
     }
 
     /**
-     * The sizes of the part-written drive.json that other work saw while `work` ran. A tick runs on
-     * each turn of the event loop and notes the size of the temporary file a sliced save writes
-     * (`drive.json.<pid>.tmp` in state-file.ts), so a size other than 0 and the full size shows
-     * that other work ran between two slices of one save.
+     * What other work saw of the sliced save while `work` ran. A tick runs on each turn of the
+     * event loop and notes the size and inode of the temporary file a sliced save writes
+     * (`drive.json.<pid>.tmp` in state-file.ts). `sliceEnds` keeps only the sizes where a slice
+     * ends, other than the last: a tick sees one of these only when it ran between two slices, not
+     * while one write of a whole file was under way. `inodes` lets the test check that drive.json
+     * is the file the sliced save wrote, and not a later blocking rewrite.
      */
-    async function partSizesSeen(work: () => Promise<unknown>): Promise<Set<number>> {
+    async function sliceEndsSeen(work: () => Promise<unknown>): Promise<{ sliceEnds: Set<number>; inodes: Set<number> }> {
         const temporary = join(dir, `drive.json.${process.pid}.tmp`);
         const sizes = new Set<number>();
+        const inodes = new Set<number>();
         let done = false;
         const tick = () => {
-            const size = statSync(temporary, { throwIfNoEntry: false })?.size;
-            if (size !== undefined) sizes.add(size);
+            const stat = statSync(temporary, { throwIfNoEntry: false });
+            if (stat) {
+                sizes.add(stat.size);
+                inodes.add(stat.ino);
+            }
             if (!done) setImmediate(tick);
         };
         setImmediate(tick);
         await work();
         done = true;
-        const full = statSync(join(dir, 'drive.json')).size;
-        sizes.delete(0);
-        sizes.delete(full);
-        return sizes;
+        let end = 0;
+        const ends = new Set<number>();
+        for (const slice of slices(onDisk())) ends.add((end += Buffer.byteLength(slice)));
+        ends.delete(end);
+        return { sliceEnds: new Set([...sizes].filter((size) => ends.has(size))), inodes };
     }
 
     const onDisk = () => JSON.parse(readFileSync(join(dir, 'drive.json'), 'utf8')) as { nodes: Record<string, { name: string }> };
@@ -835,9 +843,10 @@ describe('a save through the SDK', () => {
     test('hands the event loop back while it rewrites drive.json, and drive.json holds the change once the call answers', async () => {
         bigDrive();
         const root = await client.getMyFilesRootFolder();
-        const sizes = await partSizesSeen(() => client.createFolder(root.uid, 'Docs'));
+        const { sliceEnds, inodes } = await sliceEndsSeen(() => client.createFolder(root.uid, 'Docs'));
         // A count of what ran, not a time, so a busy machine cannot change the result.
-        expect(sizes.size).toBeGreaterThanOrEqual(2);
+        expect(sliceEnds.size).toBeGreaterThanOrEqual(2);
+        expect(inodes.has(statSync(join(dir, 'drive.json')).ino)).toBe(true);
         expect(namesOnDisk().has('Docs')).toBe(true);
     });
 
