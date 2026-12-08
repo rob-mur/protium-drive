@@ -3,16 +3,16 @@
     "cd-pipeline": {
       "flake": false,
       "locked": {
-        "lastModified": 1796598504,
-        "narHash": "sha256-BKlOEeULBKAuRppcfWal/Z90ASj+eM6yMsCxZp1ZrQ4=",
-        "ref": "refs/tags/v1.55.0",
-        "rev": "8419cc74e0d9020ef2a73b0aa32a1539bb0040ee",
-        "revCount": 779,
+        "lastModified": 1796686780,
+        "narHash": "sha256-5fpsGBpHSUHhKT1Kb+pwytSxHYtnk89BBbYBRDmkoIw=",
+        "ref": "refs/tags/v1.56.8",
+        "rev": "978564ab19d38bfb92874d2901863d0c92bb8a2f",
+        "revCount": 819,
         "type": "git",
         "url": "https://forgejo.clarob.uk/rob/continuous-delivery"
       },
       "original": {
-        "ref": "refs/tags/v1.55.0",
+        "ref": "refs/tags/v1.56.8",
         "type": "git",
         "url": "https://forgejo.clarob.uk/rob/continuous-delivery"
       }
