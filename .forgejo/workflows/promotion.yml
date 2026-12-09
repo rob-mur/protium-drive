@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   cd-pipeline:
-    uses: rob/continuous-delivery/.cd/workflows/promotion.yml@978564ab19d38bfb92874d2901863d0c92bb8a2f
+    uses: rob/continuous-delivery/.cd/workflows/promotion.yml@8abf76e878f81ba1f618a7308a6a3d986734eb5b
     with:
       release: ${{ inputs.release }}
       runs-on: nix-host-2cpu-4gb

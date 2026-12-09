@@ -1,0 +1,12 @@
+name: merge-train-gate
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited]
+concurrency:
+  group: merge-train-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+jobs:
+  cd-pipeline:
+    uses: rob/continuous-delivery/.cd/workflows/merge-train-gate.yml@8abf76e878f81ba1f618a7308a6a3d986734eb5b
+    with:
+      runs-on: nix-host-2cpu-4gb
