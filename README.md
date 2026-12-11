@@ -27,7 +27,7 @@ accepts an ssh key of yours: add your public key to your account on forgejo.clar
 Into your Nix profile:
 
 ```sh
-nix profile add "git+ssh://forgejo@forgejo.clarob.uk/rob/proton-drive-mount?ref=refs/tags/stable"
+nix profile add "git+ssh://forgejo@forgejo.clarob.uk:2222/rob/protium-drive?ref=refs/tags/stable"
 protium-drive --version
 ```
 
@@ -41,7 +41,7 @@ state folder (`~/.local/state/proton-drive-mount`) and the keyring item keep the
 Or as an input of your own flake, for NixOS or home-manager:
 
 ```nix
-inputs.protium-drive.url = "git+ssh://forgejo@forgejo.clarob.uk/rob/proton-drive-mount?ref=refs/tags/stable";
+inputs.protium-drive.url = "git+ssh://forgejo@forgejo.clarob.uk:2222/rob/protium-drive?ref=refs/tags/stable";
 
 # then, in your configuration:
 home.packages = [ inputs.protium-drive.packages.${pkgs.stdenv.hostPlatform.system}.default ];
