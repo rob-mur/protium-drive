@@ -81,6 +81,11 @@ protium-drive mount ~/ProtonDrive
 "My files" at `~/ProtonDrive`. It creates the folder if it does not exist. It refuses (exit 2)
 a folder that is not empty. Give `--root PATH` to mount only one folder inside "My files".
 
+The mount logs `info: Mounting <url> at <folder>` when it starts rclone, then one
+`info: Mounted at <folder>` line when the folder is mounted. Both go to stderr. A mount that a
+killed run left on the folder does not count: the line waits for the new mount. If rclone ends
+before the folder is mounted, there is no `Mounted at` line, and `mount` exits with an error.
+
 Ctrl-C or SIGTERM stops the mount, and rclone unmounts the folder. A stop by SIGTERM, as
 `systemctl stop` sends, exits 0.
 

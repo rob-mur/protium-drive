@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { readdir, readFile, stat } from 'node:fs/promises';
-import { chmodSync, closeSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
+import { chmodSync, closeSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
@@ -349,6 +349,41 @@ export function adoptPendingWrites(cacheDir: string, folder: string, owner: stri
     return { moved: moved.sort(), kept };
 }
 
+/** How often a starting mount reads the mount table to see whether rclone has mounted the folder. */
+const MOUNTED_POLL_MS = 100;
+
+/**
+ * The ids of the mounts at `folder` in `table`, a mount table as /proc/self/mountinfo gives it.
+ * Field 1 is the mount id, field 5 the mount point, with a space, tab, newline or backslash
+ * written as an octal escape.
+ */
+export function mountIdsIn(table: string, folder: string): string[] {
+    return table
+        .split('\n')
+        .map((line) => line.split(' '))
+        .filter((fields) => fields[4]?.replace(/\\([0-7]{3})/g, (_, octal: string) => String.fromCharCode(parseInt(octal, 8))) === folder)
+        .map((fields) => fields[0]!);
+}
+
+/** The ids of the mounts at `folder` in this process's mount table. */
+function mountIds(folder: string): string[] {
+    return mountIdsIn(readFileSync('/proc/self/mountinfo', 'utf8'), folder);
+}
+
+/**
+ * Calls `mounted` once, when a mount at `folder` shows that is not one of `before`, reading the
+ * mount table every `everyMs`. Returns the stop.
+ */
+function watchMounted(folder: string, before: string[], ids: (folder: string) => string[], everyMs: number, mounted: () => void): () => void {
+    const timer = setInterval(() => {
+        if (ids(folder).some((id) => !before.includes(id))) {
+            clearInterval(timer);
+            mounted();
+        }
+    }, everyMs);
+    return () => clearInterval(timer);
+}
+
 /** A running rclone: when it ended, and a way to ask it to unmount and end. */
 export interface RcloneProcess {
     exited: Promise<number>;
@@ -422,6 +457,10 @@ export interface MountDeps {
     prepareMountpoint: (path: string) => Promise<MountpointRefusal | undefined>;
     /** How often the running mount logs how many uploads are pending. PENDING_EVERY_MS when not given. */
     pendingEveryMs?: number;
+    /** The ids of the mounts at a folder (see mountIds). */
+    mountIds?: (folder: string) => string[];
+    /** How often a starting mount reads the mount table. MOUNTED_POLL_MS when not given. */
+    mountedPollMs?: number;
 }
 
 export function mountDeps(env: NodeJS.ProcessEnv = process.env): MountDeps {
@@ -439,7 +478,8 @@ export function mountDeps(env: NodeJS.ProcessEnv = process.env): MountDeps {
  * unmounts) and then the serve. Either one ending on its own ends the other. rclone does not
  * wait for its uploads when it stops, so the mount then names each file not yet on the Drive;
  * the next mount with the same cache folder uploads them. While it runs, it logs how many uploads
- * are pending every minute (see reportPending).
+ * are pending every minute (see reportPending). It logs `Mounted at <folder>` once, when a mount
+ * that was not there before rclone started shows at the folder in the mount table.
  *
  * Each run makes a fresh credential that the serve demands on every request. rclone gets it
  * in its environment, which only this user can read, and never on its command line, which every
@@ -472,9 +512,14 @@ export async function mountCommand(options: MountOptions, deps: MountDeps = moun
         logger.info(`${adopted}, left by an earlier mount, uploads now.`);
     }
     const args = rcloneArgs(mountpoint, cache, logLevel);
+    // The mount table names the folder by its real path. prepareMountpoint made the folder.
+    const realFolder = realpathSync(mountpoint);
+    const ids = deps.mountIds ?? mountIds;
+    const before = ids(realFolder);
     logger.debug(`Starting rclone ${args.join(' ')}`);
     const rclone = deps.startRclone(deps.rclone, args, rcloneConfig(first), { RCLONE_WEBDAV_BEARER_TOKEN: credential });
     logger.info(`Mounting ${first.href} at ${mountpoint}`);
+    const stopWatching = watchMounted(realFolder, before, ids, deps.mountedPollMs ?? MOUNTED_POLL_MS, () => logger.info(`Mounted at ${mountpoint}`));
     const stopReporting = reportPending(cache.cacheDir, folder, deps.pendingEveryMs ?? PENDING_EVERY_MS, logger);
     const aborted = new Promise<'signal'>((resolve) => {
         if (signal?.aborted) resolve('signal');
@@ -485,6 +530,7 @@ export async function mountCommand(options: MountOptions, deps: MountDeps = moun
         rclone.exited.then((code) => ({ rclone: code })),
         served.then((code) => ({ serve: code })),
     ]);
+    stopWatching();
     if (typeof outcome === 'object' && 'rclone' in outcome) {
         logger.error(`rclone ended with code ${outcome.rclone}`);
     } else {

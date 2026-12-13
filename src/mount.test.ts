@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -11,6 +11,7 @@ import {
     cacheSettings,
     DEFAULT_CACHE,
     mountCommand,
+    mountIdsIn,
     pendingWrites,
     rcloneArgs,
     rcloneConfig,
@@ -375,6 +376,20 @@ describe('adoptPendingWrites', () => {
     });
 });
 
+describe('mountIdsIn', () => {
+    test('gives the ids of the mounts at the folder, reading the octal escapes of the mount table', () => {
+        const table = [
+            '22 1 0:21 / /proc rw - proc proc rw',
+            '40 22 0:50 / /home/u/My\\040Drive rw - fuse.rclone pdm: rw',
+            '41 22 0:51 / /home/u/My\\040Drive rw - fuse.rclone pdm: rw',
+            '42 22 0:52 / /home/u/My rw - fuse.rclone pdm: rw',
+            '',
+        ].join('\n');
+        expect(mountIdsIn(table, '/home/u/My Drive')).toEqual(['40', '41']);
+        expect(mountIdsIn(table, '/nowhere')).toEqual([]);
+    });
+});
+
 /** A serve that reports it listens and then runs until its signal aborts. */
 function fakeServe(order: string[], listensAt = 'http://127.0.0.1:4242/') {
     return async (options: ServeOptions & { onListening?: (url: URL) => void }) => {
@@ -409,7 +424,10 @@ function fakeRclone(order: string[], calls: RcloneCall[]) {
     };
 }
 
-const BASE = { stateDir: '/s', host: '127.0.0.1', port: 0, logger: QUIET, mountpoint: '/mnt/x', cache: CACHE };
+/** A real empty folder: the mount reads its real path, as prepareMountpoint has made it. */
+const MOUNTPOINT = realpathSync(mkdtempSync(join(tmpdir(), 'mount-x-')));
+
+const BASE = { stateDir: '/s', host: '127.0.0.1', port: 0, logger: QUIET, mountpoint: MOUNTPOINT, cache: CACHE };
 
 /** A mountpoint that is ready as it is. */
 const READY = async () => undefined;
@@ -428,7 +446,7 @@ describe('mountCommand', () => {
         expect(await running).toBe(0);
         expect(order).toEqual(['serve starts', 'rclone starts', 'rclone stops', 'serve stops']);
         expect(calls[0]!.config).toContain('url = http://127.0.0.1:4242/');
-        expect(calls[0]!.args[2]).toBe('/mnt/x');
+        expect(calls[0]!.args[2]).toBe(MOUNTPOINT);
     });
 
     test('runs rclone at the log level it was given, and logs the rclone command at debug', async () => {
@@ -461,19 +479,77 @@ describe('mountCommand', () => {
         expect(args[args.indexOf('--log-level') + 1]).toBe('NOTICE');
     });
 
-    test('stops the serve and fails when rclone ends on its own', async () => {
+    test('stops the serve and fails when rclone ends on its own, and never says it is mounted', async () => {
         const order: string[] = [];
+        const infos: string[] = [];
+        let reads = 0;
         const result = await mountCommand(
-            { ...BASE },
+            { ...BASE, logger: { ...QUIET, info: (message: string) => void infos.push(message) } },
             {
                 serve: fakeServe(order),
                 rclone: 'rclone',
                 prepareMountpoint: READY,
-                startRclone: () => ({ exited: Promise.resolve(1), stop: () => {} }),
+                startRclone: () => ({ exited: new Promise((r) => setTimeout(() => r(1), 30)), stop: () => {} }),
+                mountIds: () => (reads++, ['7']),
+                mountedPollMs: 5,
             },
         );
         expect(result).toBe(1);
         expect(order).toEqual(['serve starts', 'serve stops']);
+        expect(infos.filter((line) => line.startsWith('Mounted at'))).toEqual([]);
+        // The watch stops with rclone: a timer left running would keep the process alive.
+        const readsAtEnd = reads;
+        await new Promise((r) => setTimeout(r, 20));
+        expect(reads).toBe(readsAtEnd);
+    });
+
+    test('reads the mounts at the real path of the folder, before rclone starts', async () => {
+        const link = join(mkdtempSync(join(tmpdir(), 'mount-link-')), 'link');
+        symlinkSync(MOUNTPOINT, link);
+        const order: string[] = [];
+        const abort = new AbortController();
+        const running = mountCommand(
+            { ...BASE, mountpoint: link, signal: abort.signal },
+            {
+                serve: fakeServe([]),
+                startRclone: fakeRclone(order, []),
+                rclone: 'rclone',
+                prepareMountpoint: READY,
+                mountIds: (folder) => (order.push(`reads ${folder}`), []),
+                mountedPollMs: 5,
+            },
+        );
+        await new Promise((r) => setTimeout(r, 10));
+        abort.abort();
+        expect(await running).toBe(0);
+        expect(order[0]).toBe(`reads ${MOUNTPOINT}`);
+        expect(order[1]).toBe('rclone starts');
+        expect(order.filter((step) => step.startsWith('reads ')).every((step) => step === `reads ${MOUNTPOINT}`)).toBe(true);
+    });
+
+    test('says once that it is mounted at the folder, after Mounting and only when a new mount shows there, not a mount left from before', async () => {
+        const infos: string[] = [];
+        let ids = ['7'];
+        const abort = new AbortController();
+        const running = mountCommand(
+            { ...BASE, logger: { ...QUIET, info: (message: string) => void infos.push(message) }, signal: abort.signal },
+            {
+                serve: fakeServe([]),
+                startRclone: fakeRclone([], []),
+                rclone: 'rclone',
+                prepareMountpoint: READY,
+                mountIds: () => ids,
+                mountedPollMs: 5,
+            },
+        );
+        await new Promise((r) => setTimeout(r, 30));
+        expect(infos.filter((line) => line.startsWith('Mounted at'))).toEqual([]);
+        ids = ['7', '9'];
+        await new Promise((r) => setTimeout(r, 30));
+        abort.abort();
+        expect(await running).toBe(0);
+        const mountLines = infos.filter((line) => /^Mount(ing|ed) /.test(line));
+        expect(mountLines).toEqual([`Mounting http://127.0.0.1:4242/ at ${MOUNTPOINT}`, `Mounted at ${MOUNTPOINT}`]);
     });
 
     test('stops rclone and passes on the needs-login status 3 when the serve ends with it', async () => {
@@ -633,7 +709,7 @@ describe('mountCommand', () => {
             },
         );
         expect(result).toBe(code);
-        expect(checked).toEqual(['/mnt/x']);
+        expect(checked).toEqual([MOUNTPOINT]);
         expect(order).toEqual([]);
     });
 });
