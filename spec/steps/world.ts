@@ -21,7 +21,20 @@ import { DriveSeed, parentOf } from "../support/drive-seed.ts";
 import { type Answer, Binary, type Home, indent, type Running } from "../support/send/binary.ts";
 import { type CallCounts, Control, CONTROL_LINE, type Fault, type Requirements } from "../support/send/control.ts";
 import { listeningAddresses, listeningPorts, type LocalAnswer, type ProcessView, processTree, rawRequest } from "../support/send/local.ts";
-import { isMounted, leaveKilledMount, listMounted, mountIds, type MountOutcome, readMounted, unmount, writeMounted } from "../support/send/mount.ts";
+import {
+  isMounted,
+  leaveKilledMount,
+  listMounted,
+  makeFolderMounted,
+  mountIds,
+  type MountOutcome,
+  moveMounted,
+  readMounted,
+  removeMounted,
+  removeTreeMounted,
+  unmount,
+  writeMounted,
+} from "../support/send/mount.ts";
 import { describe as describeOutcome, type Outcome, Rclone, refusal } from "../support/send/rclone.ts";
 import { propfindWholeTree, type RawAnswer } from "../support/send/webdav.ts";
 
@@ -190,6 +203,8 @@ export class DriveWorld extends World {
   wholeTree?: { answer: RawAnswer; callsBefore?: CallCounts; callsAfter?: CallCounts };
   mountedRead?: { file: MountOutcome; folder: MountOutcome };
   mountedWrite?: MountOutcome;
+  /** The deletes, moves and new folders the user made at the mount point, oldest first. */
+  readonly mountedChanges: { what: string; outcome: MountOutcome }[] = [];
   /** A `mount` a When ran to its end, and what the folder held after it. */
   mountRun?: { answer: Answer; folderAfter?: string[] };
   readonly localRequests: LocalRequestRecord[] = [];
@@ -934,6 +949,26 @@ export class DriveWorld extends World {
     this.mountedWrite = await writeMounted(join(mountpoint, path), new TextEncoder().encode(text));
   }
 
+  async deleteMountedFile(path: string): Promise<void> {
+    const { mountpoint } = await this.ensureMounted();
+    this.mountedChanges.push({ what: `deleting the mounted file ${path}`, outcome: await removeMounted(join(mountpoint, path)) });
+  }
+
+  async deleteMountedFolder(path: string): Promise<void> {
+    const { mountpoint } = await this.ensureMounted();
+    this.mountedChanges.push({ what: `deleting the mounted folder ${path} and everything in it`, outcome: await removeTreeMounted(join(mountpoint, path)) });
+  }
+
+  async moveMounted(from: string, to: string): Promise<void> {
+    const { mountpoint } = await this.ensureMounted();
+    this.mountedChanges.push({ what: `moving the mounted ${from} to ${to}`, outcome: await moveMounted(join(mountpoint, from), join(mountpoint, to)) });
+  }
+
+  async makeMountedFolder(path: string): Promise<void> {
+    const { mountpoint } = await this.ensureMounted();
+    this.mountedChanges.push({ what: `making the mounted folder ${path}`, outcome: await makeFolderMounted(join(mountpoint, path)) });
+  }
+
   // --- other programs on the same machine -------------------------------------------
 
   /** A web page that reached the serve's port under a name of its own, by DNS rebinding. */
@@ -1012,6 +1047,7 @@ export class DriveWorld extends World {
     for (const ended of this.endedMounts) lines.push(`  an earlier mount: ${ended.process.describe()}`);
     if (this.mount) lines.push(`  the mount: ${this.mount.process.describe()}`);
     if (this.mountRun) lines.push(indent(`mounting: exited ${this.mountRun.answer.exitCode}\n${this.mountRun.answer.stdout}${this.mountRun.answer.stderr}`.trimEnd()));
+    for (const { what, outcome } of this.mountedChanges) lines.push(indent(`${what} (${outcome.command}): exited ${outcome.exitCode}${outcome.timedOut ? ", timed out" : ""}\n${outcome.stderr}`.trimEnd()));
     for (const { path, outcome } of this.mountedListings) lines.push(indent(`listing the mounted folder ${path} (${outcome.command}): exited ${outcome.exitCode}\n${new TextDecoder().decode(outcome.stdout)}${outcome.stderr}`.trimEnd()));
     if (this.migration) lines.push(indent(`migrating the node keys under ${this.migration.path}: exited ${this.migration.answer.exitCode}\n${this.migration.answer.stdout}${this.migration.answer.stderr}`.trimEnd()));
     for (const action of this.actions) lines.push(indent(`${action.kind} ${action.path}: ${describeOutcome(action.outcome)}`));

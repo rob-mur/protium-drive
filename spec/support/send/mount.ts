@@ -114,6 +114,26 @@ export function writeMounted(path: string, content: Uint8Array): Promise<MountOu
   return run("sh", ["-c", 'cat > "$1"', "sh", path], content);
 }
 
+/** Deletes the file at `path`, as `rm` does. */
+export function removeMounted(path: string): Promise<MountOutcome> {
+  return run("rm", ["--", path]);
+}
+
+/** Deletes the folder at `path` and everything in it, as `rm -r` does. */
+export function removeTreeMounted(path: string): Promise<MountOutcome> {
+  return run("rm", ["-r", "--", path]);
+}
+
+/** Renames or moves the file or folder at `from` to `to`, as `mv` does. */
+export function moveMounted(from: string, to: string): Promise<MountOutcome> {
+  return run("mv", ["--", from, to]);
+}
+
+/** Makes the folder at `path`, as `mkdir` does. */
+export function makeFolderMounted(path: string): Promise<MountOutcome> {
+  return run("mkdir", ["--", path]);
+}
+
 /** Unmounts `mountpoint` lazily, for the cleanup after a scenario; it reports nothing. */
 export function unmount(mountpoint: string): Promise<MountOutcome> {
   return run("fusermount3", ["-u", "-z", mountpoint]);

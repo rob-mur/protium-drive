@@ -143,3 +143,19 @@ When(/^the user starts the mount again on (the same|another) port$/, async funct
 When(/^the mount is stopped$/, async function (this: DriveWorld) {
   await this.stopMount();
 });
+
+When(/^the user deletes the mounted file "([^"]*)"$/, async function (this: DriveWorld, path: string) {
+  await this.deleteMountedFile(path);
+});
+
+When(/^the user deletes the mounted folder "([^"]*)" and everything in it$/, async function (this: DriveWorld, path: string) {
+  await this.deleteMountedFolder(path);
+});
+
+When(/^the user (?:renames|moves) the mounted file "([^"]*)" to "([^"]*)"$/, async function (this: DriveWorld, from: string, to: string) {
+  await this.moveMounted(from, to);
+});
+
+When(/^the user makes the mounted folder "([^"]*)"$/, async function (this: DriveWorld, path: string) {
+  await this.makeMountedFolder(path);
+});
