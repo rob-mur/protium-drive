@@ -119,11 +119,75 @@ describe('prepareMountpoint', () => {
     });
 
     test('fails with exit 1 and names the folder when it cannot create it', async () => {
-        const folder = join(root, 'mnt');
-        symlinkSync(join(root, 'gone'), folder);
+        symlinkSync(join(root, 'gone'), join(root, 'parent'));
+        const folder = join(root, 'parent', 'mnt');
         const refusal = await prepareMountpoint(folder, NEVER_UNMOUNT);
         expect(refusal?.code).toBe(1);
         expect(refusal?.message).toContain(`Cannot use ${folder} as the mountpoint`);
+    });
+
+    test('accepts a symlink to an empty folder', async () => {
+        mkdirSync(join(root, 'real'));
+        const link = join(root, 'mnt');
+        symlinkSync(join(root, 'real'), link);
+        expect(await prepareMountpoint(link, NEVER_UNMOUNT)).toBeUndefined();
+    });
+
+    test('refuses a symlink to a folder that holds files with exit 2', async () => {
+        mkdirSync(join(root, 'real'));
+        writeFileSync(join(root, 'real', 'notes.txt'), 'mine');
+        const link = join(root, 'mnt');
+        symlinkSync(join(root, 'real'), link);
+        const refusal = await prepareMountpoint(link, NEVER_UNMOUNT);
+        expect(refusal?.code).toBe(2);
+        expect(refusal?.message).toContain(link);
+    });
+
+    test('refuses a symlink to a file with exit 2', async () => {
+        writeFileSync(join(root, 'file'), 'mine');
+        const link = join(root, 'mnt');
+        symlinkSync(join(root, 'file'), link);
+        const refusal = await prepareMountpoint(link, NEVER_UNMOUNT);
+        expect(refusal?.code).toBe(2);
+        expect(refusal?.message).toContain(link);
+    });
+
+    test('refuses a symlink whose target does not exist with exit 2, names it, and creates nothing', async () => {
+        const link = join(root, 'mnt');
+        symlinkSync(join(root, 'gone'), link);
+        const refusal = await prepareMountpoint(link, NEVER_UNMOUNT);
+        expect(refusal?.code).toBe(2);
+        expect(refusal?.message).toContain(link);
+        expect(refusal?.message).toContain(join(root, 'gone'));
+        expect(readdirSync(root)).toEqual(['mnt']);
+    });
+
+    test('refuses a dangling symlink given with a trailing slash with exit 2', async () => {
+        const link = join(root, 'mnt');
+        symlinkSync(join(root, 'gone'), link);
+        const refusal = await prepareMountpoint(`${link}/`, NEVER_UNMOUNT);
+        expect(refusal?.code).toBe(2);
+        expect(refusal?.message).toContain(join(root, 'gone'));
+        expect(readdirSync(root)).toEqual(['mnt']);
+    });
+
+    test('says that a chain of symlinks does not resolve, not that a link in the chain does not exist', async () => {
+        const link = join(root, 'mnt');
+        symlinkSync(join(root, 'gone'), join(root, 'link2'));
+        symlinkSync(join(root, 'link2'), link);
+        const refusal = await prepareMountpoint(link, NEVER_UNMOUNT);
+        expect(refusal?.code).toBe(2);
+        expect(refusal?.message).toContain(`${link} is a symlink that does not resolve`);
+        expect(refusal?.message).not.toContain('does not exist');
+    });
+
+    test('unmounts the target of a symlink a killed mount left, not the link', async () => {
+        mkdirSync(join(root, 'real'));
+        const link = join(root, 'mnt');
+        symlinkSync(join(root, 'real'), link);
+        const { deps, unmounted } = staleMount();
+        expect(await prepareMountpoint(link, deps)).toBeUndefined();
+        expect(unmounted).toEqual([join(root, 'real')]);
     });
 });
 

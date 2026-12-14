@@ -511,15 +511,16 @@ export async function mountCommand(options: MountOptions, deps: MountDeps = moun
     for (const adopted of moved) {
         logger.info(`${adopted}, left by an earlier mount, uploads now.`);
     }
-    const args = rcloneArgs(mountpoint, cache, logLevel);
-    // The mount table names the folder by its real path. prepareMountpoint made the folder.
+    // fusermount3 refuses a symlink, and the mount table names the folder by its real path, so
+    // rclone gets the real path. prepareMountpoint made the folder.
     const realFolder = realpathSync(mountpoint);
+    const args = rcloneArgs(realFolder, cache, logLevel);
     const ids = deps.mountIds ?? mountIds;
     const before = ids(realFolder);
     logger.debug(`Starting rclone ${args.join(' ')}`);
     const rclone = deps.startRclone(deps.rclone, args, rcloneConfig(first), { RCLONE_WEBDAV_BEARER_TOKEN: credential });
-    logger.info(`Mounting ${first.href} at ${mountpoint}`);
-    const stopWatching = watchMounted(realFolder, before, ids, deps.mountedPollMs ?? MOUNTED_POLL_MS, () => logger.info(`Mounted at ${mountpoint}`));
+    logger.info(`Mounting ${first.href} at ${realFolder}`);
+    const stopWatching = watchMounted(realFolder, before, ids, deps.mountedPollMs ?? MOUNTED_POLL_MS, () => logger.info(`Mounted at ${realFolder}`));
     const stopReporting = reportPending(cache.cacheDir, folder, deps.pendingEveryMs ?? PENDING_EVERY_MS, logger);
     const aborted = new Promise<'signal'>((resolve) => {
         if (signal?.aborted) resolve('signal');

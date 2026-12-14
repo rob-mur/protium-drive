@@ -223,6 +223,9 @@ What `mount` checks itself when it starts:
 
 - The mountpoint must be an empty folder. It refuses (exit 2) a folder that is not empty, so it
   refuses a folder where the old mount still runs and shows your files.
+- If the mountpoint is a symlink, `mount` mounts on the folder it points to and names that
+  folder in its `Mounting` and `Mounted at` lines. It refuses (exit 2) a symlink whose target does
+  not exist.
 - If a killed mount left the folder mounted ("Transport endpoint is not connected"), it unmounts
   the folder with `fusermount3 -u -z` and continues. The killed mount's cache stays on disk.
 - It uploads the writes an earlier protium-drive mount left, when the cache folder,

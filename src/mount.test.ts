@@ -552,6 +552,34 @@ describe('mountCommand', () => {
         expect(mountLines).toEqual([`Mounting http://127.0.0.1:4242/ at ${MOUNTPOINT}`, `Mounted at ${MOUNTPOINT}`]);
     });
 
+    test('mounts on the target of a symlinked folder and names the target in its Mounting and Mounted lines', async () => {
+        const link = join(mkdtempSync(join(tmpdir(), 'mount-link-')), 'mnt');
+        symlinkSync(MOUNTPOINT, link);
+        const infos: string[] = [];
+        const calls: RcloneCall[] = [];
+        let ids = ['7'];
+        const abort = new AbortController();
+        const running = mountCommand(
+            { ...BASE, mountpoint: link, logger: { ...QUIET, info: (message: string) => void infos.push(message) }, signal: abort.signal },
+            {
+                serve: fakeServe([]),
+                startRclone: fakeRclone([], calls),
+                rclone: 'rclone',
+                prepareMountpoint: READY,
+                mountIds: () => ids,
+                mountedPollMs: 5,
+            },
+        );
+        await new Promise((r) => setTimeout(r, 30));
+        ids = ['7', '9'];
+        await new Promise((r) => setTimeout(r, 30));
+        abort.abort();
+        expect(await running).toBe(0);
+        expect(calls[0]!.args[2]).toBe(MOUNTPOINT);
+        const mountLines = infos.filter((line) => /^Mount(ing|ed) /.test(line));
+        expect(mountLines).toEqual([`Mounting http://127.0.0.1:4242/ at ${MOUNTPOINT}`, `Mounted at ${MOUNTPOINT}`]);
+    });
+
     test('stops rclone and passes on the needs-login status 3 when the serve ends with it', async () => {
         const order: string[] = [];
         const calls: { args: string[] }[] = [];

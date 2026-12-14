@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import type { Stats } from 'node:fs';
-import { mkdir, readdir, stat } from 'node:fs/promises';
+import { mkdir, readdir, readlink, realpath, stat } from 'node:fs/promises';
 
 /** Why `mount` will not use a mountpoint: the exit status and a message that names it. */
 export interface MountpointRefusal {
@@ -27,9 +27,10 @@ const MOUNTPOINT_DEPS: MountpointDeps = { stat, unmount: fusermountUnmount };
 
 /**
  * Makes `path` ready for rclone to mount on: an empty folder. It creates a folder that does not
- * exist and unmounts a mount a killed run left ("Transport endpoint is not connected"). It refuses
- * a path that is not a folder or holds anything with exit 2, fails any other error with exit 1,
- * and gives undefined when ready.
+ * exist and unmounts a mount a killed run left ("Transport endpoint is not connected"). A symlink
+ * counts as its target. It refuses a path that is not a folder or holds anything, and a symlink
+ * whose target does not exist, with exit 2, fails any other error with exit 1, and gives undefined
+ * when ready.
  */
 export async function prepareMountpoint(path: string, deps: MountpointDeps = MOUNTPOINT_DEPS): Promise<MountpointRefusal | undefined> {
     try {
@@ -45,6 +46,10 @@ async function checkMountpoint(path: string, deps: MountpointDeps): Promise<Moun
         found = await statOrUnmount(path, deps);
     } catch (error: unknown) {
         if (errorCode(error) !== 'ENOENT') throw error;
+        // A dangling symlink reads; a missing path does not, and mkdir reports any other error.
+        // readlink follows a trailing slash, so it reads the link without one.
+        const target = await readlink(path.replace(/(?<=.)\/+$/, '')).catch(() => undefined);
+        if (target !== undefined) return { code: 2, message: `${path} is a symlink that does not resolve (it points to ${target}); mount needs an empty folder.` };
         await mkdir(path, { recursive: true });
         return undefined;
     }
@@ -59,7 +64,8 @@ async function statOrUnmount(path: string, deps: MountpointDeps): Promise<Stats>
     } catch (error: unknown) {
         if (errorCode(error) !== 'ENOTCONN') throw error;
     }
-    const code = await deps.unmount(path);
+    // fusermount3 does not follow a symlink, so it gets the folder the killed mount is on.
+    const code = await deps.unmount(await realpath(path).catch(() => path));
     if (code !== 0) throw new Error(`a killed mount left it mounted, and fusermount3 -u -z exited ${code}`);
     return deps.stat(path);
 }
