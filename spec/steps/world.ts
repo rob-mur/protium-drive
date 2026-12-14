@@ -32,6 +32,7 @@ import {
   readMounted,
   removeMounted,
   removeTreeMounted,
+  truncateMounted,
   unmount,
   writeMounted,
 } from "../support/send/mount.ts";
@@ -967,6 +968,30 @@ export class DriveWorld extends World {
   async makeMountedFolder(path: string): Promise<void> {
     const { mountpoint } = await this.ensureMounted();
     this.mountedChanges.push({ what: `making the mounted folder ${path}`, outcome: await makeFolderMounted(join(mountpoint, path)) });
+  }
+
+  async truncateMountedFile(path: string, size: number): Promise<void> {
+    const { mountpoint } = await this.ensureMounted();
+    this.mountedChanges.push({ what: `truncating the mounted file ${path} to ${size} bytes`, outcome: await truncateMounted(join(mountpoint, path), size) });
+  }
+
+  /**
+   * Empties the folder rclone keeps the mount's files in, as a new machine or a cleared cache has
+   * it, so the next mount reads each file from the Drive. The mount must have ended first.
+   */
+  emptyMountCache(): void {
+    const cache = join(this.dirs.home.home, ".cache", "rclone");
+    if (!existsSync(join(cache, "vfs"))) {
+      this.trouble(`the mount left no file cache at ${cache}`);
+      return;
+    }
+    rmSync(cache, { recursive: true });
+  }
+
+  /** Waits up to `ms` for the Drive to pass `check`, as a user waits for a change to sync; a Drive that never passes it is trouble. */
+  async waitForDrive(what: string, check: (control: Control) => Promise<string | undefined>, ms: number): Promise<void> {
+    await this.serving();
+    if ((await this.settle(check, ms)) !== undefined) this.trouble(`the Drive did not show ${what} within ${ms / 1000} s`);
   }
 
   // --- other programs on the same machine -------------------------------------------

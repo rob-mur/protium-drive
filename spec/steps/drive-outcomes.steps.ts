@@ -3,18 +3,8 @@
 // the Drive shows it.
 import { Then } from "@cucumber/cucumber";
 
-import type { Control } from "../support/send/control.ts";
-import { claim, decode, drive } from "./claims.ts";
+import { claim, decode, drive, holdsContaining } from "./claims.ts";
 import type { DriveWorld } from "./world.ts";
-
-/** Why the Drive does not hold `path` containing `text` outside the trash, or undefined. */
-async function holdsContaining(control: Control, path: string, text: string): Promise<string | undefined> {
-  const node = await control.nodeIfAny(path);
-  if (!node) return `the Drive holds no "${path}" outside the trash`;
-  if (node.type !== "file") return `"${path}" is a ${node.type}`;
-  const content = decode(await control.content(path));
-  return content === text ? undefined : `"${path}" contains "${content}", not "${text}"`;
-}
 
 // --- the mount ----------------------------------------------------------------------------------
 
@@ -73,6 +63,43 @@ Then(/^within (\d+) seconds the Drive holds the folder "([^"]*)"$/, async functi
       const node = await control.nodeIfAny(path);
       if (!node) return `the Drive holds no "${path}" outside the trash`;
       return node.type === "folder" ? undefined : `"${path}" is a ${node.type}`;
+    },
+    Number(seconds) * 1000,
+  );
+});
+
+// A change to a file through the mount is a new revision of the same node: same UID, so its
+// history and share links stay, and the active revision holds the change, size and content.
+Then(
+  /^within (\d+) seconds the Drive holds "([^"]*)" as the node it was, with (\d+) revisions, the active one containing "([^"]*)"$/,
+  async function (this: DriveWorld, seconds: string, path: string, count: string, text: string) {
+    const uid = arranged(this, path);
+    await drive(
+      this,
+      async (control) => {
+        const node = await control.nodeIfAny(path);
+        if (!node) return `the Drive holds no "${path}" outside the trash`;
+        if (node.uid !== uid) return `"${path}" is the node ${node.uid}, not ${uid}, the node it was`;
+        const revisions = await control.revisions(path);
+        if (revisions.length !== Number(count)) return `"${path}" has ${revisions.length} revisions, not ${count}`;
+        const active = revisions.at(-1)!;
+        const size = new TextEncoder().encode(text).length;
+        if (active.state !== "active" || active.size !== size) return `the last revision of "${path}" is ${active.state} of ${active.size} bytes, not active of ${size}`;
+        return holdsContaining(control, path, text);
+      },
+      Number(seconds) * 1000,
+    );
+  },
+);
+
+Then(/^within (\d+) seconds the Drive's revisions of "([^"]*)" hold "([^"]*)", then "([^"]*)"$/, async function (this: DriveWorld, seconds: string, path: string, first: string, second: string) {
+  await drive(
+    this,
+    async (control) => {
+      const revisions = await control.revisions(path);
+      const held = await Promise.all(revisions.map(async (revision) => decode(await control.content(path, revision.uid))));
+      const want = [first, second];
+      return JSON.stringify(held) === JSON.stringify(want) ? undefined : `the revisions of "${path}" hold ${JSON.stringify(held)}, oldest first, not ${JSON.stringify(want)}`;
     },
     Number(seconds) * 1000,
   );

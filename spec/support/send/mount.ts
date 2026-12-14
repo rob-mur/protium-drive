@@ -109,6 +109,11 @@ export function readStartOfMounted(path: string, count: number): Promise<MountOu
   return run("head", ["-c", String(count), "--", path]);
 }
 
+/** Cuts the file at `path` to `size` bytes, as `truncate` does. */
+export function truncateMounted(path: string, size: number): Promise<MountOutcome> {
+  return run("truncate", ["-s", String(size), "--", path]);
+}
+
 /** Writes `content` to the file at `path`, as a program that copies a file in does. */
 export function writeMounted(path: string, content: Uint8Array): Promise<MountOutcome> {
   return run("sh", ["-c", 'cat > "$1"', "sh", path], content);

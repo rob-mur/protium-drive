@@ -2,6 +2,7 @@
 // through the World, and asserts nothing.
 import { When } from "@cucumber/cucumber";
 
+import { holdsContaining } from "./claims.ts";
 import type { DriveWorld } from "./world.ts";
 
 // --- the user's account -------------------------------------------------------------------
@@ -120,6 +121,14 @@ When(/^the user writes "([^"]*)" to the mounted file "([^"]*)"$/, async function
   await this.writeMountedFile(path, content);
 });
 
+When(/^the user truncates the mounted file "([^"]*)" to (\d+) bytes$/, async function (this: DriveWorld, path: string, size: string) {
+  await this.truncateMountedFile(path, Number(size));
+});
+
+When(/^the user waits up to (\d+) seconds for the Drive to hold "([^"]*)" containing "([^"]*)"$/, async function (this: DriveWorld, seconds: string, path: string, text: string) {
+  await this.waitForDrive(`"${path}" containing "${text}"`, (control) => holdsContaining(control, path, text), Number(seconds) * 1000);
+});
+
 When(/^the user lists the mounted folder "([^"]*)"$/, async function (this: DriveWorld, path: string) {
   await this.listMountedFolder(path);
 });
@@ -138,6 +147,10 @@ When(/^the mount is stopped before the write reaches the Drive$/, async function
 
 When(/^the user starts the mount again on (the same|another) port$/, async function (this: DriveWorld, port: string) {
   await this.mountAgain(port === "the same" ? "same" : "another");
+});
+
+When(/^the mount's file cache is emptied$/, function (this: DriveWorld) {
+  this.emptyMountCache();
 });
 
 When(/^the mount is stopped$/, async function (this: DriveWorld) {

@@ -88,3 +88,12 @@ export async function drive(world: DriveWorld, check: (control: Control) => Prom
   const failure = await world.settle(check, ms);
   claim(failure === undefined, () => failure!);
 }
+
+/** Why the Drive does not hold `path` containing `text` outside the trash, or undefined. */
+export async function holdsContaining(control: Control, path: string, text: string): Promise<string | undefined> {
+  const node = await control.nodeIfAny(path);
+  if (!node) return `the Drive holds no "${path}" outside the trash`;
+  if (node.type !== "file") return `"${path}" is a ${node.type}`;
+  const content = decode(await control.content(path));
+  return content === text ? undefined : `"${path}" contains "${content}", not "${text}"`;
+}

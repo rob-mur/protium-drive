@@ -478,6 +478,46 @@
       "id": "a-folder-made-through-the-mount-is-on-the-drive",
       "path": "spec/features/file-operations.feature",
       "expected_status": "green"
+    },
+    {
+      "id": "a-file-changed-through-the-mount-is-a-new-revision-of-its-node",
+      "path": "spec/features/file-edits.feature",
+      "expected_status": "red",
+      "failing_step": [
+        "^within (\\d+) seconds the Drive holds \"([^\"]*)\" as the node it was, with (\\d+) revisions, the active one containing \"([^\"]*)\"$"
+      ]
+    },
+    {
+      "id": "a-file-changed-through-the-mount-keeps-its-old-content-in-the-earlier-revision",
+      "path": "spec/features/file-edits.feature",
+      "expected_status": "red",
+      "failing_step": [
+        "^within (\\d+) seconds the Drive's revisions of \"([^\"]*)\" hold \"([^\"]*)\", then \"([^\"]*)\"$"
+      ]
+    },
+    {
+      "id": "a-file-changed-twice-through-the-mount-has-two-new-revisions",
+      "path": "spec/features/file-edits.feature",
+      "expected_status": "red",
+      "failing_step": [
+        "^within (\\d+) seconds the Drive holds \"([^\"]*)\" as the node it was, with (\\d+) revisions, the active one containing \"([^\"]*)\"$"
+      ]
+    },
+    {
+      "id": "a-file-emptied-through-the-mount-has-an-empty-active-revision",
+      "path": "spec/features/file-edits.feature",
+      "expected_status": "red",
+      "failing_step": [
+        "^within (\\d+) seconds the Drive holds \"([^\"]*)\" as the node it was, with (\\d+) revisions, the active one containing \"([^\"]*)\"$"
+      ]
+    },
+    {
+      "id": "a-file-changed-through-the-mount-reads-back-new-after-the-upload",
+      "path": "spec/features/file-edits.feature",
+      "expected_status": "red",
+      "failing_step": [
+        "^the mounted file holds \"([^\"]*)\", and the mounted folder \"([^\"]*)\" holds exactly \"([^\"]*)\"$"
+      ]
     }
   ]
 }
