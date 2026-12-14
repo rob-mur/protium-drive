@@ -199,10 +199,7 @@
     {
       "id": "a-mount-prints-one-line-once-mounted",
       "path": "spec/features/mount-ready.feature",
-      "expected_status": "red",
-      "failing_step": [
-        "^the mount printed one line that says it is mounted at the folder, and the folder was mounted when it did$"
-      ]
+      "expected_status": "green"
     },
     {
       "id": "a-write-a-killed-mount-left-reaches-the-drive-after-the-next-start",
