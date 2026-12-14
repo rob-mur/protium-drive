@@ -55,7 +55,7 @@ export interface AccountReport {
   refuseNextRefresh: boolean;
 }
 
-export type FaultKind = "rate-limited" | "server-error" | "unreachable" | "integrity" | "name-clash" | "upload-part-way" | "upload-stall" | "upload-slow" | "upload-wait" | "upload-queued";
+export type FaultKind = "rate-limited" | "server-error" | "unreachable" | "integrity" | "name-clash" | "trash-refused" | "upload-part-way" | "upload-stall" | "upload-slow" | "upload-wait" | "upload-queued";
 
 /** A fault the next matching SDK call meets (fake-drive/faults.ts). */
 export interface Fault {
@@ -143,6 +143,11 @@ export class Control {
 
   advanceClock(seconds: number): Promise<{ now: number; fired: number }> {
     return this.json("POST", "clock/advance", undefined, { seconds });
+  }
+
+  /** The faults no SDK call has met yet. */
+  pendingFaults(): Promise<Fault[]> {
+    return this.json("GET", "faults");
   }
 
   addFault(fault: Fault): Promise<{ pending: Fault[] }> {

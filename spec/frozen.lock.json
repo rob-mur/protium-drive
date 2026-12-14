@@ -503,6 +503,22 @@
       "id": "a-file-changed-through-the-mount-reads-back-new-after-the-upload",
       "path": "spec/features/file-edits.feature",
       "expected_status": "green"
+    },
+    {
+      "id": "a-file-the-drive-refuses-to-trash-shows-again-in-the-mount",
+      "path": "spec/features/file-operations.feature",
+      "expected_status": "red",
+      "failing_step": [
+        "^within (\\d+) seconds the mounted folder \"([^\"]*)\" holds exactly \"([^\"]*)\"$"
+      ]
+    },
+    {
+      "id": "a-file-whose-trash-meets-a-drive-server-error-shows-again-in-the-mount",
+      "path": "spec/features/file-operations.feature",
+      "expected_status": "red",
+      "failing_step": [
+        "^within (\\d+) seconds the mounted folder \"([^\"]*)\" holds exactly \"([^\"]*)\"$"
+      ]
     }
   ]
 }

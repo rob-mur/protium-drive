@@ -161,6 +161,22 @@ describe('a fault set for one operation and one target', () => {
         (await client.getEventScheduler(async () => {})).addScope(SCOPE_ID);
     });
 
+    test('a refused trash refuses only the node at its path, and trashes the others of the call', async () => {
+        drive.add('Photos/beach.jpg', { type: 'file', content: bytes('sand and sea') });
+        drive.add('Photos/hill.jpg', { type: 'file', content: bytes('green hill') });
+        const beach = drive.nodeAt('Photos/beach.jpg').uid;
+        const hill = drive.nodeAt('Photos/hill.jpg').uid;
+        faults.add({ kind: 'trash-refused', operation: 'trashNodes', path: 'Photos/beach.jpg' });
+
+        const results = [];
+        for await (const result of client.trashNodes([beach, hill])) results.push(result);
+
+        expect(results).toEqual([{ uid: beach, ok: false, error: expect.any(ServerError) }, { uid: hill, ok: true }]);
+        expect(drive.nodeAt('Photos/beach.jpg').uid).toBe(beach);
+        expect(drive.trashed().map((node) => node.uid)).toEqual([hill]);
+        expect(faults.pending()).toEqual([]);
+    });
+
     test('a call on a trashed node does not meet a fault aimed at its old path', async () => {
         drive.add('A/b.txt', { type: 'file', content: bytes('old') });
         const trashedUid = drive.nodeAt('A/b.txt').uid;
@@ -489,6 +505,7 @@ describe('setting a fault', () => {
             { kind: 'unreachable', operation: 'getNode' },
             { kind: 'integrity', operation: 'iterateFolderChildrenNodeUids', path: 'a' },
             { kind: 'name-clash', operation: 'getFileRevisionUploader', path: 'a' },
+            { kind: 'trash-refused', operation: 'moveNodes', path: 'a' },
             { kind: 'upload-part-way', operation: 'getFileDownloader', path: 'a' },
             { kind: 'upload-stall', operation: 'getFileDownloader', path: 'a' },
             { kind: 'upload-slow', operation: 'createFolder', path: 'a' },

@@ -50,7 +50,7 @@ import {
 } from '@protontech/drive-sdk';
 
 import { type Clock, FakeClock, type TimerHandle } from './clock.ts';
-import { type Fault, faultError, type FaultKind, type Faults, type Operation, OPERATIONS } from './faults.ts';
+import { type Fault, faultError, type FaultKind, type Faults, type Operation, OPERATIONS, plainPath } from './faults.ts';
 import { armoredNodeKey, type NodeKeyKind, nodeKeyVersion } from './node-keys.ts';
 import { DECRYPTION_CONCURRENCY, mapConcurrently, RealCrypto } from './real-crypto.ts';
 import type { Requirements, ResponseHook } from './requirements.ts';
@@ -759,8 +759,14 @@ export class FakeDriveClient implements SdkSurface {
 
     async *trashNodes(uids: NodeOrUid[]): AsyncGenerator<NodeResult> {
         this.count('trashNodes');
-        await this.enter('trashNodes', ...uids.map((uid) => this.drive.pathOfUid(uidOf(uid))));
+        const fault = await this.enter('trashNodes', ...uids.map((uid) => this.drive.pathOfUid(uidOf(uid))));
+        // A refusal aims at one node; the others of the call go to the trash.
+        const refused = fault && uids.map(uidOf).find((uid) => plainPath(this.drive.pathOfUid(uid) ?? '') === fault.path);
         for (const uid of uids.map(uidOf)) {
+            if (uid === refused) {
+                yield { uid, ok: false, error: faultError(fault!.kind) };
+                continue;
+            }
             try {
                 this.drive.trashNode(uid);
                 await this.drive.saved();
@@ -1015,7 +1021,7 @@ class FakeScheduler {
 }
 
 /** The fault kinds a call acts on itself, rather than throwing their error when it is entered. */
-const ACTED_ON: ReadonlySet<FaultKind> = new Set(['integrity', 'upload-part-way', 'upload-stall', 'upload-slow', 'upload-wait', 'upload-queued']);
+const ACTED_ON: ReadonlySet<FaultKind> = new Set(['integrity', 'trash-refused', 'upload-part-way', 'upload-stall', 'upload-slow', 'upload-wait', 'upload-queued']);
 
 /** How many parts an `upload-slow` fault reports, one each `SLOW_UPLOAD_STEP_MS` of the clock. */
 export const SLOW_UPLOAD_STEPS = 10;

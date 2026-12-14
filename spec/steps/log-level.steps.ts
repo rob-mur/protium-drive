@@ -140,14 +140,20 @@ Then(/^the mount exited with status 2, naming "([^"]*)", and served nothing$/, f
   claim(Control.fromOutput(mount.process.output) === undefined, () => `the mount started the serve before it refused.\n${this.whatHappened()}`);
 });
 
-/** The serve's warnings that say `text`, once the serve has written one or LINES_MS has passed. */
+/** The warnings of the mount, else the serve, that say `text`, once one is written or LINES_MS has passed. */
 async function warningsSaying(world: DriveWorld, text: string): Promise<string[]> {
-  const serve = world.serve;
-  claim(serve, () => `the serve was never started.\n${world.whatHappened()}`);
+  const serve = world.mount ?? world.serve;
+  claim(serve, () => `neither the serve nor the mount was started.\n${world.whatHappened()}`);
   const saying = () => ownLines(serve.process.stderr, "warn").filter((line) => line.includes(text));
   await serve.process.waitFor(() => saying().length > 0, LINES_MS);
   return saying();
 }
+
+Then(/^the serve logged one warning that names "([^"]*)"$/, async function (this: DriveWorld, path: string) {
+  const warnings = await warningsSaying(this, `/${path}`);
+  claim(warnings.length > 0, () => `the serve logged no warning that names "/${path}".\n${this.whatHappened()}`);
+  claim(warnings.length === 1, () => `the serve logged ${warnings.length} warnings that name "/${path}", not one:\n${warnings.join("\n")}\n${this.whatHappened()}`);
+});
 
 Then(/^the serve warned once "([^"]*)", (ending|without) "([^"]*)"$/, async function (this: DriveWorld, text: string, how: string, rest: string) {
   const warnings = await warningsSaying(this, text);

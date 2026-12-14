@@ -18,6 +18,9 @@
  * - `integrity` (`getFileDownloader` only): the download fails with `IntegrityError` before its
  *   first byte.
  * - `name-clash` (`getFileUploader` only): `NodeWithSameNameExistsValidationError`.
+ * - `trash-refused` (`trashNodes` only): the call succeeds, but its answer refuses the node at the
+ *   fault's path with `ServerError`, as the SDK yields a node that Proton's trash answer refuses.
+ *   The node stays where it was; the other nodes of the call go to the trash.
  * - `upload-part-way` (`getFileUploader`, `getFileRevisionUploader`): the upload reads part of
  *   the content, then fails with `ConnectionError`. The Drive keeps no part of it.
  * - `upload-stall` (`getFileUploader`, `getFileRevisionUploader`): the upload reads part of the
@@ -37,7 +40,7 @@ import { AbortError, ConnectionError, IntegrityError, NodeWithSameNameExistsVali
 
 import { NAME_TAKEN, type SdkSurface } from './drive.ts';
 
-export const FAULT_KINDS = ['rate-limited', 'server-error', 'unreachable', 'integrity', 'name-clash', 'upload-part-way', 'upload-stall', 'upload-slow', 'upload-wait', 'upload-queued'] as const;
+export const FAULT_KINDS = ['rate-limited', 'server-error', 'unreachable', 'integrity', 'name-clash', 'trash-refused', 'upload-part-way', 'upload-stall', 'upload-slow', 'upload-wait', 'upload-queued'] as const;
 export type FaultKind = (typeof FAULT_KINDS)[number];
 export type Operation = keyof SdkSurface;
 
@@ -68,6 +71,7 @@ export const OPERATIONS: readonly Operation[] = [
 const ONLY_ON: Partial<Record<FaultKind, readonly Operation[]>> = {
     integrity: ['getFileDownloader'],
     'name-clash': ['getFileUploader'],
+    'trash-refused': ['trashNodes'],
     'upload-part-way': ['getFileUploader', 'getFileRevisionUploader'],
     'upload-stall': ['getFileUploader', 'getFileRevisionUploader'],
     'upload-slow': ['getFileUploader', 'getFileRevisionUploader'],
@@ -109,6 +113,8 @@ export function faultError(kind: FaultKind): Error {
             return new IntegrityError('fake-drive: the data failed verification');
         case 'name-clash':
             return new NodeWithSameNameExistsValidationError('fake-drive: a node with this name already exists', NAME_TAKEN, undefined, false);
+        case 'trash-refused':
+            return new ServerError('fake-drive: the Drive refused to trash the node');
         case 'upload-part-way':
             return new ConnectionError('fake-drive: the upload failed part-way');
         case 'upload-stall':

@@ -104,3 +104,15 @@ Then(/^within (\d+) seconds the Drive's revisions of "([^"]*)" hold "([^"]*)", t
     Number(seconds) * 1000,
   );
 });
+
+// A trash the Drive refused leaves the node where it was: same UID, out of the trash.
+Then(/^the Drive holds "([^"]*)" as the node it was, outside its trash, and its trash holds nothing$/, async function (this: DriveWorld, path: string) {
+  const uid = arranged(this, path);
+  await drive(this, async (control) => {
+    const node = await control.nodeIfAny(path);
+    if (!node) return `the Drive holds no "${path}" outside the trash`;
+    if (node.uid !== uid) return `"${path}" is the node ${node.uid}, not ${uid}, the node it was`;
+    const trashed = await control.trashed();
+    return trashed.length === 0 ? undefined : `the Drive's trash holds ${trashed.map((each) => `"${each.name}" (${each.uid})`).join(", ")}`;
+  }, 0);
+});

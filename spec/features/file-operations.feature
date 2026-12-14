@@ -17,6 +17,30 @@ Feature: Deleting, renaming, moving and making folders through the mount
     When the user deletes the mounted folder "Photos" and everything in it
     Then within 60 seconds the Drive's trash holds only "Photos", which is no longer in its folder
 
+  # Red on main: rclone retries the 502, and the retry trashes the file (#267).
+  @id:a-file-the-drive-refuses-to-trash-shows-again-in-the-mount
+  Scenario: A file deleted through the mount that the Drive refuses to trash shows again, and stays on the Drive
+    Given a Drive whose My files holds the file "Photos/beach.jpg" containing "sand and sea"
+    And the Drive refuses "Photos/beach.jpg" in its answer to the next trash of it
+    And the user mounts the Drive at a folder with a dir cache time of "5s"
+    When the user deletes the mounted file "Photos/beach.jpg"
+    And the trash of "Photos/beach.jpg" reaches the Drive
+    Then within 15 seconds the mounted folder "Photos" holds exactly "beach.jpg"
+    And the Drive holds "Photos/beach.jpg" as the node it was, outside its trash, and its trash holds nothing
+    And the serve logged one warning that names "Photos/beach.jpg"
+
+  # Red on main: rclone retries the 502, and the retry trashes the file (#267).
+  @id:a-file-whose-trash-meets-a-drive-server-error-shows-again-in-the-mount
+  Scenario: A file deleted through the mount whose trash meets a Drive server error shows again, and stays on the Drive
+    Given a Drive whose My files holds the file "Photos/beach.jpg" containing "sand and sea"
+    And the Drive answers the next trash of "Photos/beach.jpg" with a server error
+    And the user mounts the Drive at a folder with a dir cache time of "5s"
+    When the user deletes the mounted file "Photos/beach.jpg"
+    And the trash of "Photos/beach.jpg" reaches the Drive
+    Then within 15 seconds the mounted folder "Photos" holds exactly "beach.jpg"
+    And the Drive holds "Photos/beach.jpg" as the node it was, outside its trash, and its trash holds nothing
+    And the serve logged one warning that names "Photos/beach.jpg"
+
   @id:a-file-renamed-through-the-mount-keeps-its-node
   Scenario: A file renamed through the mount has the new name on the Drive, and keeps its node
     Given a Drive whose My files holds the file "Photos/beach.jpg" containing "sand and sea"

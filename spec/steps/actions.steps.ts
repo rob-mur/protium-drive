@@ -165,6 +165,10 @@ When(/^the user deletes the mounted folder "([^"]*)" and everything in it$/, asy
   await this.deleteMountedFolder(path);
 });
 
+When(/^the trash of "([^"]*)" reaches the Drive$/, async function (this: DriveWorld, path: string) {
+  await this.waitForTrashToReachDrive(path);
+});
+
 When(/^the user (?:renames|moves) the mounted file "([^"]*)" to "([^"]*)"$/, async function (this: DriveWorld, from: string, to: string) {
   await this.moveMounted(from, to);
 });

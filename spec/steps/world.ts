@@ -994,6 +994,20 @@ export class DriveWorld extends World {
     if ((await this.settle(check, ms)) !== undefined) this.trouble(`the Drive did not show ${what} within ${ms / 1000} s`);
   }
 
+  /**
+   * Waits up to SETTLE_MS for a trash of `path` to meet the fault a Given aimed at it. The serve
+   * may send a delete to the Drive at once or hold it a while first, so this waits on the Drive's
+   * side, not for a fixed delay.
+   */
+  async waitForTrashToReachDrive(path: string): Promise<void> {
+    await this.serving();
+    const met = await this.settle(async (control) => {
+      const waiting = (await control.pendingFaults()).some((fault) => fault.operation === "trashNodes" && fault.path === path);
+      return waiting ? `no trash of "${path}" reached the Drive` : undefined;
+    });
+    if (met !== undefined) this.trouble(`no trash of "${path}" reached the Drive within ${SETTLE_MS / 1000} s`);
+  }
+
   // --- other programs on the same machine -------------------------------------------
 
   /** A web page that reached the serve's port under a name of its own, by DNS rebinding. */
