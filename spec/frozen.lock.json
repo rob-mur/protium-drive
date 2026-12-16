@@ -477,10 +477,7 @@
     {
       "id": "a-file-moved-onto-an-existing-file-through-the-serve-replaces-it-and-trashes-the-old-one",
       "path": "spec/features/file-operations.feature",
-      "expected_status": "red",
-      "failing_step": [
-        "^the serve answered the move with (\\d+), and within (\\d+) seconds the Drive holds \"([^\"]*)\" as the node that was \"([^\"]*)\", containing \"([^\"]*)\", its trash holds only the \"([^\"]*)\" it replaced, and it holds no \"([^\"]*)\"$"
-      ]
+      "expected_status": "green"
     },
     {
       "id": "a-folder-made-through-the-mount-is-on-the-drive",
