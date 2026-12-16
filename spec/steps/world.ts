@@ -37,7 +37,7 @@ import {
   writeMounted,
 } from "../support/send/mount.ts";
 import { describe as describeOutcome, type Outcome, Rclone, refusal } from "../support/send/rclone.ts";
-import { propfindWholeTree, type RawAnswer } from "../support/send/webdav.ts";
+import { moveOverwriting, propfindWholeTree, type RawAnswer } from "../support/send/webdav.ts";
 
 // A listing of 5000 photos through a cold serve, or a mount, takes a while.
 setDefaultTimeout(300_000);
@@ -202,6 +202,8 @@ export class DriveWorld extends World {
   readonly actions: Action[] = [];
   readonly eventReads: EventRead[] = [];
   wholeTree?: { answer: RawAnswer; callsBefore?: CallCounts; callsAfter?: CallCounts };
+  /** A raw `MOVE` onto an existing file, with `Overwrite: T`, that a WebDAV client sent to the serve. */
+  overwritingMove?: { from: string; to: string; answer: RawAnswer };
   mountedRead?: { file: MountOutcome; folder: MountOutcome };
   mountedWrite?: MountOutcome;
   /** The deletes, moves and new folders the user made at the mount point, oldest first. */
@@ -702,6 +704,11 @@ export class DriveWorld extends World {
     this.wholeTree = { answer, callsBefore, callsAfter: await this.calls(serving) };
   }
 
+  async moveOverwriting(from: string, to: string): Promise<void> {
+    const serving = await this.ensureServing();
+    this.overwritingMove = { from, to, answer: await moveOverwriting(serving.url, from, to, serving.credential) };
+  }
+
   actionsOf(kind: ActionKind): Action[] {
     return this.actions.filter((action) => action.kind === kind);
   }
@@ -1090,6 +1097,10 @@ export class DriveWorld extends World {
     for (const { path, outcome } of this.mountedListings) lines.push(indent(`listing the mounted folder ${path} (${outcome.command}): exited ${outcome.exitCode}\n${new TextDecoder().decode(outcome.stdout)}${outcome.stderr}`.trimEnd()));
     if (this.migration) lines.push(indent(`migrating the node keys under ${this.migration.path}: exited ${this.migration.answer.exitCode}\n${this.migration.answer.stdout}${this.migration.answer.stderr}`.trimEnd()));
     for (const action of this.actions) lines.push(indent(`${action.kind} ${action.path}: ${describeOutcome(action.outcome)}`));
+    if (this.overwritingMove) {
+      const { from, to, answer } = this.overwritingMove;
+      lines.push(indent(`MOVE ${from} onto ${to}, Overwrite: T: ${answer.status ?? `no answer (${answer.error})`}\n${answer.body}`.trimEnd()));
+    }
     if (this.serveListensOn) lines.push(`  the serve's port listened on: ${this.serveListensOn.join(", ") || "nothing"}`);
     for (const request of this.localRequests) lines.push(indent(`${request.who} listed ${request.path}:\n${request.answer.text}`.trimEnd()));
     for (const trouble of this.troubles) lines.push(`  trouble: ${trouble}`);

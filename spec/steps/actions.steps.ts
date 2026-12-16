@@ -71,6 +71,10 @@ When(/^the user writes "([^"]*)" to "([^"]*)"$/, async function (this: DriveWorl
   await this.write(path, content);
 });
 
+When(/^the user's WebDAV client moves "([^"]*)" onto the existing "([^"]*)" with Overwrite set to T$/, async function (this: DriveWorld, from: string, to: string) {
+  await this.moveOverwriting(from, to);
+});
+
 // --- the migration -------------------------------------------------------------------------
 
 When(/^the user migrates the node keys under "([^"]*)"$/, async function (this: DriveWorld, path: string) {

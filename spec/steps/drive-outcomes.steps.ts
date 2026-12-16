@@ -56,6 +56,35 @@ Then(
   },
 );
 
+// A MOVE onto an existing file replaces it, and trashes the replaced file, so it stays
+// recoverable: the moved node has the target name, and the node that had it is the one in the trash.
+Then(
+  /^the serve answered the move with (\d+), and within (\d+) seconds the Drive holds "([^"]*)" as the node that was "([^"]*)", containing "([^"]*)", its trash holds only the "([^"]*)" it replaced, and it holds no "([^"]*)"$/,
+  async function (this: DriveWorld, status: string, seconds: string, path: string, was: string, text: string, replaced: string, gone: string) {
+    const move = this.overwritingMove;
+    claim(move, () => `no MOVE onto an existing file was recorded.\n${this.whatHappened()}`);
+    claim(move.answer.status === Number(status), () => `the serve answered the MOVE with ${move.answer.status ?? "nothing"}, not ${status}.\n${this.whatHappened()}`);
+    const uid = arranged(this, was);
+    const replacedUid = arranged(this, replaced);
+    await drive(
+      this,
+      async (control) => {
+        const node = await control.nodeIfAny(path);
+        if (!node) return `the Drive holds no "${path}" outside the trash`;
+        if (node.uid !== uid) return `"${path}" is the node ${node.uid}, not ${uid}, the node that was "${was}"`;
+        const trashed = await control.trashed();
+        if (trashed.length !== 1 || trashed[0]!.uid !== replacedUid) {
+          const named = trashed.map((each) => `"${each.name}" (${each.uid})`).join(", ") || "nothing";
+          return `the Drive's trash holds ${named}, not the "${replaced}" (${replacedUid}) it replaced alone`;
+        }
+        if ((await control.nodeIfAny(gone)) !== undefined) return `the Drive still holds "${gone}"`;
+        return holdsContaining(control, path, text);
+      },
+      Number(seconds) * 1000,
+    );
+  },
+);
+
 Then(/^within (\d+) seconds the Drive holds the folder "([^"]*)"$/, async function (this: DriveWorld, seconds: string, path: string) {
   await drive(
     this,

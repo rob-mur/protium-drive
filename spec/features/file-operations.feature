@@ -64,6 +64,14 @@ Feature: Deleting, renaming, moving and making folders through the mount
     When the user moves the mounted file "Photos/beach.jpg" to "Archive/shore.jpg"
     Then within 60 seconds the Drive holds "Archive/shore.jpg" as the node that was "Photos/beach.jpg", containing "sand and sea", and holds no "Photos/beach.jpg"
 
+  # rclone deletes the target before it moves, so only another WebDAV client reaches this (#281).
+  @id:a-file-moved-onto-an-existing-file-through-the-serve-replaces-it-and-trashes-the-old-one
+  Scenario: A file a WebDAV client moves onto an existing file through the serve replaces it, and the replaced file goes to the Drive's trash
+    Given a Drive whose My files holds the file "Photos/beach.jpg" containing "sand and sea"
+    And the Drive's My files holds the file "Photos/shore.jpg" containing "pebbles"
+    When the user's WebDAV client moves "Photos/beach.jpg" onto the existing "Photos/shore.jpg" with Overwrite set to T
+    Then the serve answered the move with 204, and within 10 seconds the Drive holds "Photos/shore.jpg" as the node that was "Photos/beach.jpg", containing "sand and sea", its trash holds only the "Photos/shore.jpg" it replaced, and it holds no "Photos/beach.jpg"
+
   @id:a-folder-made-through-the-mount-is-on-the-drive
   Scenario: A folder made through the mount is on the Drive
     Given a Drive whose My files holds the folder "Photos"
