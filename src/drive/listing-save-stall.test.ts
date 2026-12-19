@@ -130,7 +130,10 @@ beforeAll(async () => {
 }, 120_000);
 
 afterAll(async () => {
-    serve?.kill();
+    // SIGKILL, not SIGTERM: on SIGTERM the serve saves its listings of FILES entries before it exits,
+    // which on a busy runner outlasts the 5 s hook timeout (#286). The test checks only the save the
+    // clock tick starts, so the save on exit is not needed.
+    serve?.kill('SIGKILL');
     await serve?.exited;
     while (DIRS.length) await rm(DIRS.pop()!, { recursive: true, force: true });
 });
