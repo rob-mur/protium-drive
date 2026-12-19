@@ -18,6 +18,7 @@ import { DriveError } from '../drive/errors.ts';
 import { DriveTree } from '../drive/tree.ts';
 import { createWebDavHandler, LARGE_LISTING, parseRange } from './handler.ts';
 import { FailedPutGuard } from './guard.ts';
+import { PendingTrash } from './pending-trash.ts';
 import { type Entry, toEntry } from '../drive/entry.ts';
 import type { ByteRange } from '../drive/download.ts';
 
@@ -543,40 +544,140 @@ describe('parseRange', () => {
 });
 
 describe('DELETE', () => {
-    /** A tree that records every trash call, refusing what the entries list holds. */
-    function treeWithTrashes(existing: Record<string, Entry>, refused: string[] = []) {
+    const PHOTOS: Entry = { ...ROOT, uid: 'photos', name: 'Photos' };
+
+    /** A tree holding these entries by path; it records, in order, each path it trashes or uploads. */
+    function treeWithTrashes(existing: Record<string, Entry>) {
         const trashed: string[] = [];
+        const calls: string[] = [];
+        const pathOf = (entry: Entry) => Object.keys(existing).find((path) => existing[path] === entry);
         const tree = {
+            backoff: new Backoff(),
             root: async () => ROOT,
-            list: async () => [],
-            stat: async (segments: string[]) => existing[segments.join('/')],
-            trash: async (segments: string[]) => {
-                const path = segments.join('/');
-                if (refused.includes(path)) {
-                    throw new DriveError(403, 'The root folder cannot be deleted');
-                }
-                if (!existing[path]) {
-                    throw new DriveError(404, `/${path} not found`);
-                }
-                trashed.push(path);
+            list: async (folder: Entry) => {
+                const prefix = folder === ROOT ? '' : `${pathOf(folder)}/`;
+                return Object.entries(existing)
+                    .filter(([path]) => path.startsWith(prefix) && !path.slice(prefix.length).includes('/'))
+                    .map(([, entry]) => entry);
             },
-        } as unknown as DriveTree & { trashed: string[] };
+            stat: async (segments: string[]) => (segments.length === 0 ? ROOT : existing[segments.join('/')]),
+            trashable: DriveTree.prototype.trashable,
+            trashMany: async (entries: Entry[]) => {
+                for (const entry of entries) {
+                    trashed.push(pathOf(entry)!);
+                    calls.push(`trash ${pathOf(entry)}`);
+                }
+                return [];
+            },
+        } as unknown as DriveTree & { trashed: string[]; calls: string[] };
         tree.trashed = trashed;
-        return tree as unknown as DriveTree & { trashed: string[] };
+        tree.calls = calls;
+        return tree;
     }
 
-    test('DELETE on a file trashes it and answers 204 with no body', async () => {
-        const tree = treeWithTrashes({ 'Photos/beach.jpg': fileEntry('beach.jpg', 12) });
-        const handle = createWebDavHandler({ tree, logger: QUIET });
+    /** A pending trash whose timers never fire, so only `send` and the writes send it. */
+    function withPendingTrash<T extends DriveTree>(tree: T): { tree: T; pendingTrash: PendingTrash } {
+        return { tree, pendingTrash: new PendingTrash({ tree, logger: QUIET, setTimeout: () => 0, clearTimeout: () => {} }) };
+    }
+
+    test('DELETE on a file answers 204 with no body before the Drive has it, then hides the file', async () => {
+        const { tree, pendingTrash } = withPendingTrash(treeWithTrashes({ Photos: PHOTOS, 'Photos/beach.jpg': fileEntry('beach.jpg', 12) }));
+        const handle = createWebDavHandler({ tree, logger: QUIET, pendingTrash });
         const response = await handle(new Request('http://127.0.0.1/Photos/beach.jpg', { method: 'DELETE' }));
         expect(response.status).toBe(204);
         expect((await response.arrayBuffer()).byteLength).toBe(0);
+        expect(tree.trashed).toEqual([]);
+
+        const listing = await handle(new Request('http://127.0.0.1/Photos/', { method: 'PROPFIND', headers: { Depth: '1' } }));
+        expect(await listing.text()).not.toContain('beach.jpg');
+        expect((await handle(new Request('http://127.0.0.1/Photos/beach.jpg', { method: 'GET' }))).status).toBe(404);
+        expect((await handle(new Request('http://127.0.0.1/Photos/beach.jpg', { method: 'HEAD' }))).status).toBe(404);
+        expect((await handle(new Request('http://127.0.0.1/Photos/beach.jpg', { method: 'DELETE' }))).status).toBe(404);
+
+        await pendingTrash.send();
         expect(tree.trashed).toEqual(['Photos/beach.jpg']);
     });
 
+    test('rm -r: the files deleted one by one, then their folder, go to the Drive as the folder alone', async () => {
+        const { tree, pendingTrash } = withPendingTrash(
+            treeWithTrashes({ Photos: PHOTOS, 'Photos/beach.jpg': fileEntry('beach.jpg', 12), 'Photos/hill.jpg': fileEntry('hill.jpg', 10) }),
+        );
+        const handle = createWebDavHandler({ tree, logger: QUIET, pendingTrash });
+        await handle(new Request('http://127.0.0.1/Photos/beach.jpg', { method: 'DELETE' }));
+        await handle(new Request('http://127.0.0.1/Photos/hill.jpg', { method: 'DELETE' }));
+        const listing = await handle(new Request('http://127.0.0.1/Photos/', { method: 'PROPFIND', headers: { Depth: '1' } }));
+        const body = await listing.text();
+        expect(body).not.toContain('beach.jpg');
+        expect(body).not.toContain('hill.jpg');
+        expect((await handle(new Request('http://127.0.0.1/Photos/', { method: 'DELETE' }))).status).toBe(204);
+
+        await pendingTrash.send();
+        expect(tree.trashed).toEqual(['Photos']);
+    });
+
+    test('a PUT to a pending path sends its trash first, so the PUT makes a new file', async () => {
+        const { tree, pendingTrash } = withPendingTrash(treeWithTrashes({ Photos: PHOTOS, 'Photos/beach.jpg': fileEntry('beach.jpg', 12) }));
+        tree.upload = async () => {
+            tree.calls.push('upload Photos/beach.jpg');
+            return { entry: fileEntry('beach.jpg', 1), created: true };
+        };
+        const handle = createWebDavHandler({ tree, logger: QUIET, pendingTrash });
+        await handle(new Request('http://127.0.0.1/Photos/beach.jpg', { method: 'DELETE' }));
+        await handle(new Request('http://127.0.0.1/Photos/beach.jpg', { method: 'PUT', headers: { 'Content-Length': '1' }, body: 'x' }));
+        expect(tree.calls).toEqual(['trash Photos/beach.jpg', 'upload Photos/beach.jpg']);
+    });
+
+    test('a MOVE from a pending path, onto one, or into a pending folder sends its trash first', async () => {
+        // [deleted, MOVE source, MOVE target]
+        const cases: [string, string, string][] = [
+            ['Photos/beach.jpg', 'Photos/beach.jpg', 'Photos/new.jpg'],
+            ['Photos/beach.jpg', 'Photos/hill.jpg', 'Photos/beach.jpg'],
+            ['Photos', 'hill.jpg', 'Photos/hill.jpg'],
+        ];
+        for (const [deleted, from, to] of cases) {
+            const { tree, pendingTrash } = withPendingTrash(
+                treeWithTrashes({ Photos: PHOTOS, 'Photos/beach.jpg': fileEntry('beach.jpg', 12), 'Photos/hill.jpg': fileEntry('hill.jpg', 10) }),
+            );
+            tree.move = async (moved: string[], target: string[]) => {
+                tree.calls.push(`move ${moved.join('/')} ${target.join('/')}`);
+                return { entry: fileEntry('x', 1), created: true };
+            };
+            const handle = createWebDavHandler({ tree, logger: QUIET, pendingTrash });
+            await handle(new Request(`http://127.0.0.1/${deleted}`, { method: 'DELETE' }));
+            await handle(new Request(`http://127.0.0.1/${from}`, { method: 'MOVE', headers: { Destination: `http://127.0.0.1/${to}` } }));
+            expect(tree.calls).toEqual([`trash ${deleted}`, `move ${from} ${to}`]);
+        }
+    });
+
+    test('a MKCOL of a pending path, or inside a pending folder, sends its trash first', async () => {
+        for (const folder of ['Photos', 'Photos/sub']) {
+            const { tree, pendingTrash } = withPendingTrash(treeWithTrashes({ Photos: PHOTOS }));
+            tree.createFolder = async (parent: string[], name: string) => {
+                tree.calls.push(`mkdir ${[...parent, name].join('/')}`);
+                return PHOTOS;
+            };
+            const handle = createWebDavHandler({ tree, logger: QUIET, pendingTrash });
+            await handle(new Request('http://127.0.0.1/Photos/', { method: 'DELETE' }));
+            await handle(new Request(`http://127.0.0.1/${folder}/`, { method: 'MKCOL' }));
+            expect(tree.calls).toEqual(['trash Photos', `mkdir ${folder}`]);
+        }
+    });
+
+    test('a DELETE during a Proton cool-down is 503 with Retry-After, and the file stays', async () => {
+        const { tree, pendingTrash } = withPendingTrash(treeWithTrashes({ Photos: PHOTOS, 'Photos/beach.jpg': fileEntry('beach.jpg', 12) }));
+        tree.backoff.note(new RateLimitedError('slow down'));
+        const handle = createWebDavHandler({ tree, logger: QUIET, pendingTrash });
+        const response = await handle(new Request('http://127.0.0.1/Photos/beach.jpg', { method: 'DELETE' }));
+        expect(response.status).toBe(503);
+        expect(response.headers.get('Retry-After')).toBe('30');
+        expect(pendingTrash.hides(['Photos', 'beach.jpg'])).toBe(false);
+        await pendingTrash.send();
+        expect(tree.trashed).toEqual([]);
+    });
+
     test('DELETE on the root is 403, and nothing reaches the Drive', async () => {
-        const tree = treeWithTrashes({}, ['']);
-        const handle = createWebDavHandler({ tree, logger: QUIET });
+        const { tree, pendingTrash } = withPendingTrash(treeWithTrashes({}));
+        const handle = createWebDavHandler({ tree, logger: QUIET, pendingTrash });
         const response = await handle(new Request('http://127.0.0.1/', { method: 'DELETE' }));
         expect(response.status).toBe(403);
         expect(await response.text()).toContain('The root folder cannot be deleted');
@@ -584,8 +685,8 @@ describe('DELETE', () => {
     });
 
     test('DELETE on a missing path is 404', async () => {
-        const tree = treeWithTrashes({});
-        const handle = createWebDavHandler({ tree, logger: QUIET });
+        const { tree, pendingTrash } = withPendingTrash(treeWithTrashes({}));
+        const handle = createWebDavHandler({ tree, logger: QUIET, pendingTrash });
         const response = await handle(new Request('http://127.0.0.1/Photos/missing.jpg', { method: 'DELETE' }));
         expect(response.status).toBe(404);
         expect(await response.text()).toContain('/Photos/missing.jpg not found');
@@ -593,13 +694,13 @@ describe('DELETE', () => {
 
     test('DELETE within the window after a failed overwrite is 423, and nothing reaches the Drive', async () => {
         const beach = fileEntry('beach.jpg', 12);
-        const tree = treeWithTrashes({ 'Photos/beach.jpg': beach });
+        const { tree, pendingTrash } = withPendingTrash(treeWithTrashes({ 'Photos/beach.jpg': beach }));
         tree.upload = async () => {
             throw new Error('upload part-way failure');
         };
         const guard = new FailedPutGuard(60_000, () => 0);
         const warnings: string[] = [];
-        const handle = createWebDavHandler({ tree, logger: { ...QUIET, warn: (line: string) => warnings.push(line) }, guard });
+        const handle = createWebDavHandler({ tree, logger: { ...QUIET, warn: (line: string) => warnings.push(line) }, guard, pendingTrash });
         await handle(
             new Request('http://127.0.0.1/Photos/beach.jpg', { method: 'PUT', headers: { 'Content-Length': '12' }, body: 'sand and snow' }),
         );
@@ -611,31 +712,32 @@ describe('DELETE', () => {
     });
 
     test('DELETE after the guard window passes trashes the file', async () => {
-        const tree = treeWithTrashes({ 'Photos/beach.jpg': fileEntry('beach.jpg', 12) });
+        const { tree, pendingTrash } = withPendingTrash(treeWithTrashes({ 'Photos/beach.jpg': fileEntry('beach.jpg', 12) }));
         tree.upload = async () => {
             throw new Error('upload part-way failure');
         };
         let now = 0;
         const guard = new FailedPutGuard(60_000, () => now);
-        const handle = createWebDavHandler({ tree, logger: QUIET, guard });
+        const handle = createWebDavHandler({ tree, logger: QUIET, guard, pendingTrash });
         await handle(
             new Request('http://127.0.0.1/Photos/beach.jpg', { method: 'PUT', headers: { 'Content-Length': '12' }, body: 'sand and snow' }),
         );
         now = 61_000;
         const response = await handle(new Request('http://127.0.0.1/Photos/beach.jpg', { method: 'DELETE' }));
         expect(response.status).toBe(204);
+        await pendingTrash.send();
         expect(tree.trashed).toEqual(['Photos/beach.jpg']);
     });
 
     test('a successful PUT after a failed one lifts the guard at once', async () => {
-        const tree = treeWithTrashes({ 'Photos/beach.jpg': fileEntry('beach.jpg', 12) });
+        const { tree, pendingTrash } = withPendingTrash(treeWithTrashes({ 'Photos/beach.jpg': fileEntry('beach.jpg', 12) }));
         let fail = true;
         tree.upload = async () => {
             if (fail) throw new Error('upload part-way failure');
             return { entry: fileEntry('beach.jpg', 13), created: false };
         };
         const guard = new FailedPutGuard(60_000, () => 0);
-        const handle = createWebDavHandler({ tree, logger: QUIET, guard });
+        const handle = createWebDavHandler({ tree, logger: QUIET, guard, pendingTrash });
         await handle(
             new Request('http://127.0.0.1/Photos/beach.jpg', { method: 'PUT', headers: { 'Content-Length': '13' }, body: 'sand and snow' }),
         );
@@ -646,16 +748,17 @@ describe('DELETE', () => {
         expect(good.status).toBe(204);
         const response = await handle(new Request('http://127.0.0.1/Photos/beach.jpg', { method: 'DELETE' }));
         expect(response.status).toBe(204);
+        await pendingTrash.send();
         expect(tree.trashed).toEqual(['Photos/beach.jpg']);
     });
 
     test('a failed PUT of a new name does not guard the DELETE of that name', async () => {
-        const tree = treeWithTrashes({});
+        const { tree, pendingTrash } = withPendingTrash(treeWithTrashes({}));
         tree.upload = async () => {
             throw new Error('upload part-way failure');
         };
         const guard = new FailedPutGuard(60_000, () => 0);
-        const handle = createWebDavHandler({ tree, logger: QUIET, guard });
+        const handle = createWebDavHandler({ tree, logger: QUIET, guard, pendingTrash });
         await handle(
             new Request('http://127.0.0.1/Photos/new.jpg', { method: 'PUT', headers: { 'Content-Length': '3' }, body: 'abc' }),
         );

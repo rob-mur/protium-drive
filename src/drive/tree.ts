@@ -150,18 +150,27 @@ export class DriveTree {
     }
 
     /**
+     * The entry at `segments` that a delete moves to Drive's trash, found through `stat`; the root
+     * and a missing path refuse.
+     */
+    async trashable(segments: string[], stat = (at: string[]) => this.stat(at)): Promise<Entry> {
+        if (segments.length === 0) {
+            throw new DriveError(403, 'The root folder cannot be deleted');
+        }
+        const entry = await stat(segments);
+        if (!entry) {
+            throw new DriveError(404, `/${segments.join('/')} not found`);
+        }
+        return entry;
+    }
+
+    /**
      * Moves a file or folder to Drive's trash, so its content stays
      * recoverable in the Drive UI. The parent's cached listing is dropped at
      * once, so the next ask no longer shows the trashed name.
      */
     async trash(segments: string[]): Promise<void> {
-        if (segments.length === 0) {
-            throw new DriveError(403, 'The root folder cannot be deleted');
-        }
-        const entry = await this.stat(segments);
-        if (!entry) {
-            throw new DriveError(404, `/${segments.join('/')} not found`);
-        }
+        const entry = await this.trashable(segments);
         await this.backoff.run(async () => {
             for await (const result of this.sdk.trashNodes([entry.uid])) {
                 if (!result.ok) {
@@ -170,6 +179,33 @@ export class DriveTree {
             }
         });
         this.forget(entry);
+    }
+
+    /**
+     * Moves these entries to Drive's trash in one `trashNodes` call, and forgets the cached views
+     * of each. Returns the entries that did not go to the trash, each with its error: the ones
+     * Drive refused and, when the call fails part-way, each one Drive did not answer for.
+     */
+    async trashMany(entries: Entry[]): Promise<{ entry: Entry; error: unknown }[]> {
+        const byUid = new Map(entries.map((entry) => [entry.uid, entry]));
+        const answered = new Set<string>();
+        const refused: { entry: Entry; error: unknown }[] = [];
+        try {
+            await this.backoff.run(async () => {
+                for await (const result of this.sdk.trashNodes([...byUid.keys()])) {
+                    const entry = byUid.get(result.uid);
+                    answered.add(result.uid);
+                    if (!result.ok && entry) refused.push({ entry, error: result.error });
+                }
+            });
+        } catch (error: unknown) {
+            for (const [uid, entry] of byUid) {
+                if (!answered.has(uid)) refused.push({ entry, error });
+            }
+        } finally {
+            for (const entry of entries) this.forget(entry);
+        }
+        return refused;
     }
 
     /**

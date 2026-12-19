@@ -424,11 +424,11 @@ describe('serveCommand', () => {
         });
         const freed = await fetch(new URL('Photos/beach.jpg', url), { method: 'DELETE' });
         expect(freed.status).toBe(204);
-        const trash = (await (await fetch(new URL('trash', control))).json()) as { name: string }[];
+        // The serve stops inside the 2 s the delete waits, and sends it to the Drive as it stops.
         abort.abort();
         expect(await serving).toBe(0);
 
-        expect(trash.map((node) => node.name)).toContain('beach.jpg');
+        expect(driveNode(driveDir, 'beach.jpg').trashed).toBeDefined();
     });
 });
 
@@ -571,9 +571,9 @@ function captureControlUrl(): Promise<URL> {
 }
 
 /** The node named `name` in the fake drive's persisted state, for looking at it from the outside. */
-function driveNode(driveDir: string, name: string): { revisions: { blob: string; declaredSize: number | null; mediaType: string }[] } {
+function driveNode(driveDir: string, name: string): { trashed?: string; revisions: { blob: string; declaredSize: number | null; mediaType: string }[] } {
     const state = JSON.parse(readFileSync(join(driveDir, 'drive.json'), 'utf8')) as {
-        nodes: Record<string, { name: string; revisions: { blob: string; declaredSize: number | null; mediaType: string }[] }>;
+        nodes: Record<string, { name: string; trashed?: string; revisions: { blob: string; declaredSize: number | null; mediaType: string }[] }>;
     };
     const found = Object.values(state.nodes).find((node) => node.name === name);
     expect(found).toBeDefined();

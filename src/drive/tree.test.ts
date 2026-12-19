@@ -247,6 +247,8 @@ describe('DriveTree trash', () => {
                     trashed.push({ uid });
                     const node = nodes.get(uid)!;
                     node.trashTime = new Date('2026-02-03T00:00:00Z');
+                    // The real SDK answers each node it trashes.
+                    yield { uid, ok: true };
                 }
             },
         } as unknown as DriveSdk & typeof base & { trashed: { uid: string }[]; setFailure: (error: Error) => void };
@@ -320,6 +322,64 @@ describe('DriveTree trash', () => {
         const tree = new DriveTree(sdk as never, QUIET);
         await expect(tree.trash(['Photos', 'beach.jpg'])).rejects.toThrow('Drive refused');
         expect(sdk.trashed).toEqual([]);
+    });
+
+    test('trashMany trashes several entries in one call, forgets their listings, and returns the ones Drive refused', async () => {
+        const nodes = new Map([
+            ['root', folder('root', 'My files')],
+            ['photos', folder('photos', 'Photos', 'root')],
+            ['beach', file('beach', 'beach.jpg', 'photos')],
+            ['hill', file('hill', 'hill.jpg', 'photos')],
+        ]);
+        const sdk = fakeTrashSdk(nodes);
+        const tree = new DriveTree(sdk as never, QUIET);
+        const beach = (await tree.stat(['Photos', 'beach.jpg']))!;
+        const hill = (await tree.stat(['Photos', 'hill.jpg']))!;
+
+        expect(await tree.trashMany([beach, hill])).toEqual([]);
+
+        expect(sdk.calls.get('trashNodes')).toBe(1);
+        expect(sdk.trashed).toEqual([{ uid: 'beach' }, { uid: 'hill' }]);
+        expect(await tree.list((await tree.stat(['Photos']))!)).toEqual([]);
+
+        const refusal = new Error('Drive refused');
+        sdk.setFailure(refusal);
+        expect(await tree.trashMany([beach])).toEqual([{ entry: beach, error: refusal }]);
+    });
+
+    test('trashMany that fails part-way returns only the entries Drive did not answer for, and does not throw', async () => {
+        const nodes = new Map([
+            ['root', folder('root', 'My files')],
+            ['photos', folder('photos', 'Photos', 'root')],
+            ['beach', file('beach', 'beach.jpg', 'photos')],
+            ['hill', file('hill', 'hill.jpg', 'photos')],
+        ]);
+        const sdk = fakeTrashSdk(nodes);
+        const tree = new DriveTree(sdk as never, QUIET);
+        const beach = (await tree.stat(['Photos', 'beach.jpg']))!;
+        const hill = (await tree.stat(['Photos', 'hill.jpg']))!;
+        const lost = new Error('Connection error');
+        (sdk as { trashNodes: unknown }).trashNodes = async function* (uids: string[]) {
+            yield { uid: uids[0], ok: true };
+            throw lost;
+        };
+
+        expect(await tree.trashMany([beach, hill])).toEqual([{ entry: hill, error: lost }]);
+    });
+
+    test('trashMany during a Proton cool-down returns every entry with the 503, and calls nothing', async () => {
+        const nodes = new Map([
+            ['root', folder('root', 'My files')],
+            ['photos', folder('photos', 'Photos', 'root')],
+            ['beach', file('beach', 'beach.jpg', 'photos')],
+        ]);
+        const sdk = fakeTrashSdk(nodes);
+        const tree = new DriveTree(sdk as never, QUIET);
+        const beach = (await tree.stat(['Photos', 'beach.jpg']))!;
+        tree.backoff.note(new RateLimitedError('slow down'));
+
+        expect(await tree.trashMany([beach])).toEqual([{ entry: beach, error: expect.objectContaining({ status: 503 }) }]);
+        expect(sdk.calls.get('trashNodes')).toBeUndefined();
     });
 });
 

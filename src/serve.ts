@@ -12,6 +12,7 @@ import { guardAccess } from './webdav/access';
 import { createWebDavHandler } from './webdav/handler';
 import { FailedPutGuard, FAILED_PUT_GUARD_MS } from './webdav/guard';
 import { parsePath } from './webdav/paths';
+import { PendingTrash } from './webdav/pending-trash';
 import { startServer, type RunningServer } from './webdav/server';
 
 export const DEFAULT_HOST = '127.0.0.1';
@@ -90,6 +91,9 @@ export async function serveCommand(options: ServeOptions): Promise<number> {
                 setTimeout: connection.clock?.setTimeout.bind(connection.clock),
                 clearTimeout: connection.clock?.clearTimeout.bind(connection.clock),
             });
+            // Real timers, even under --fake-drive: the fake clock stands still unless a scenario
+            // moves it, and a delete must reach the Drive without that.
+            const pendingTrash = new PendingTrash({ tree, logger });
             const server = startServer({
                 host,
                 port,
@@ -99,6 +103,7 @@ export async function serveCommand(options: ServeOptions): Promise<number> {
                         logger,
                         authProblem: () => authProblem(connection.credentials),
                         guard: new FailedPutGuard(FAILED_PUT_GUARD_MS, connection.clock?.now.bind(connection.clock)),
+                        pendingTrash,
                     }),
                     { host, credential: options.credential, logger },
                 ),
@@ -131,6 +136,8 @@ export async function serveCommand(options: ServeOptions): Promise<number> {
             await saver.stop();
             // On a refusal, let the request that met it finish with its 401.
             await stop(server, ended === 'refused');
+            // The deletes the clients were answered for reach the Drive before the serve exits.
+            await pendingTrash.send();
             await saveListings(cacheFile, tree, watcher, logger);
             return ended === 'refused' ? NEEDS_LOGIN : 0;
         } finally {

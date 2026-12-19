@@ -17,6 +17,7 @@ import type { DriveTree } from '../drive/tree';
 import { servingRequest } from '../proton/crypto-pool';
 import { FailedPutGuard } from './guard';
 import { parsePath } from './paths';
+import { PendingTrash } from './pending-trash';
 import { etagFor, multistatusStream } from './xml';
 
 /** The methods this serve answers; the other capabilities grow this as they land. */
@@ -42,6 +43,8 @@ export type HandlerOptions = {
     authProblem?: () => string | undefined;
     /** The failed-overwrite guard; a fresh one when omitted. */
     guard?: FailedPutGuard;
+    /** The deletes answered but not yet sent to the Drive; one on real timers when omitted. */
+    pendingTrash?: PendingTrash;
 };
 
 export type WebDavHandler = (request: Request) => Promise<Response>;
@@ -51,6 +54,7 @@ export function createWebDavHandler(options: HandlerOptions): WebDavHandler {
     const { tree, logger } = options;
     const authProblem = options.authProblem ?? (() => undefined);
     const guard = options.guard ?? new FailedPutGuard();
+    const pendingTrash = options.pendingTrash ?? new PendingTrash({ tree, logger });
     /** Per folder UID, the end of the last large listing of it that has started or waits. */
     const largeListings = new Map<string, Promise<void>>();
 
@@ -106,7 +110,8 @@ export function createWebDavHandler(options: HandlerOptions): WebDavHandler {
             return text(403, 'PROPFIND with Depth: infinity is not supported; use Depth: 0 or 1');
         }
         const entry = segments.length === 0 ? await tree.root() : await requireEntry(segments);
-        const children = depth === '1' && entry.kind === 'folder' ? await tree.list(entry) : [];
+        const listed = depth === '1' && entry.kind === 'folder' ? await tree.list(entry) : [];
+        const children = listed.filter((child) => !pendingTrash.hides([...segments, child.name]));
         const turn = children.length > LARGE_LISTING ? largeListingTurn(entry.uid) : undefined;
         // A client that leaves before its body is read may never pull or cancel it.
         if (turn) request.signal.addEventListener('abort', turn.end, { once: true });
@@ -164,6 +169,7 @@ export function createWebDavHandler(options: HandlerOptions): WebDavHandler {
             );
         }
         const path = segments.join('/');
+        await pendingTrash.sendTouching(segments);
         const existing = await tree.stat(segments);
         try {
             const { created } = await tree.upload(
@@ -190,7 +196,12 @@ export function createWebDavHandler(options: HandlerOptions): WebDavHandler {
         }
     }
 
-    /** Trashes the file or folder, so the client sees 204 once Drive has it. */
+    /**
+     * Adds the file or folder to the pending trash and answers 204 at once, before the Drive has
+     * the trash: from then on the path is hidden, and the pending trash goes to the Drive in one
+     * batch once the deletes stop. A folder takes the place of the pending deletes inside it, so
+     * `rm -r` puts the folder alone in the Drive's trash (#267).
+     */
     async function remove(segments: string[]): Promise<Response> {
         const path = segments.join('/');
         if (guard.isProtected(path)) {
@@ -199,7 +210,7 @@ export function createWebDavHandler(options: HandlerOptions): WebDavHandler {
                 `/${path} is protected after a failed overwrite, so its old content stays; try the DELETE again in a minute`,
             );
         }
-        await tree.trash(segments);
+        await pendingTrash.add(segments);
         return new Response(null, { status: 204 });
     }
 
@@ -211,6 +222,7 @@ export function createWebDavHandler(options: HandlerOptions): WebDavHandler {
         if (request.body) {
             return text(415, 'MKCOL carries a body, and a folder takes no content');
         }
+        await pendingTrash.sendTouching(segments);
         await tree.createFolder(segments.slice(0, -1), segments[segments.length - 1]);
         return new Response(null, { status: 201 });
     }
@@ -226,7 +238,10 @@ export function createWebDavHandler(options: HandlerOptions): WebDavHandler {
             return text(502, 'MOVE to another server is not supported');
         }
         const overwrite = (request.headers.get('Overwrite') ?? 'T').toUpperCase() !== 'F';
-        const { entry, created } = await tree.move(segments, parsePath(destinationUrl.pathname), overwrite);
+        const target = parsePath(destinationUrl.pathname);
+        await pendingTrash.sendTouching(segments);
+        await pendingTrash.sendTouching(target);
+        const { entry, created } = await tree.move(segments, target, overwrite);
         return new Response(null, { status: created ? 201 : 204 });
     }
 
@@ -249,7 +264,7 @@ export function createWebDavHandler(options: HandlerOptions): WebDavHandler {
     }
 
     async function requireEntry(segments: string[]): Promise<NonNullable<Awaited<ReturnType<typeof tree.stat>>>> {
-        const entry = await tree.stat(segments);
+        const entry = pendingTrash.hides(segments) ? undefined : await tree.stat(segments);
         if (!entry) {
             throw new DriveError(404, `/${segments.join('/')} not found`);
         }
