@@ -11,7 +11,7 @@
       },
       "devDependencies": {
         "@types/bun": "^1.3.0",
-        "fast-check": "^4.11.0",
+        "fast-check": "^5.0.0",
         "saxes": "^6.0.0",
         "typescript": "^7.0.2",
       },
@@ -90,7 +90,7 @@
 
     "exifreader": ["exifreader@4.52.0", "", { "optionalDependencies": { "@xmldom/xmldom": "^0.9.12" }, "bin": { "exifreader": "bin/cli.js" } }, "sha512-p0mIIqbxM8Y4nfDxM/+v11la9RmgEeTuQI9pLD1GI8h8bXSNIR5LI8zfoB/Oj8MnQ7BrwDaIAYxrBxqXrj1r5g=="],
 
-    "fast-check": ["fast-check@4.11.0", "", { "dependencies": { "pure-rand": "^8.0.0" } }, "sha512-V4Uc238rhQOdQlc+Gz7JG6SGBtrWnWL8d/6RyiBeCMcNKMhF6DZ0KkAVHJSyNV5r4lA0PmIpZ6iRpTVoz4qjoA=="],
+    "fast-check": ["fast-check@5.0.0", "", { "dependencies": { "pure-rand": "^8.0.0" } }, "sha512-n1fW0ywNtHeH4A7rUkDSooxnefNGPLq0zXfg85njjkPcVwY7O4xc8fZcawxRs6sseIbyaP9XZyD+iIF4tz1K4Q=="],
 
     "ky": ["ky@2.2.0", "", {}, "sha512-4+B63kyZt+Y8snQiUGydK1vgY9xYQJZEh9K/nIAIEts+gYJzy1EiAw3BbK8xpWRuWUpN70SNCMjqRGTm75xxIA=="],
 
