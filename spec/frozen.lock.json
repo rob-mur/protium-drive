@@ -518,6 +518,30 @@
       "id": "a-file-whose-trash-meets-a-drive-server-error-shows-again-in-the-mount",
       "path": "spec/features/file-operations.feature",
       "expected_status": "green"
+    },
+    {
+      "id": "an-upload-refused-for-full-storage-reaches-the-user-as-insufficient-storage",
+      "path": "spec/features/error-mapping.feature",
+      "expected_status": "red",
+      "failing_step": [
+        "^the write fails as insufficient storage, saying the Proton storage is full$"
+      ]
+    },
+    {
+      "id": "a-change-refused-for-full-storage-reaches-the-user-as-insufficient-storage",
+      "path": "spec/features/error-mapping.feature",
+      "expected_status": "red",
+      "failing_step": [
+        "^the write fails as insufficient storage, saying the Proton storage is full$"
+      ]
+    },
+    {
+      "id": "a-write-through-the-mount-refused-for-full-storage-stays-pending",
+      "path": "spec/features/mount.feature",
+      "expected_status": "red",
+      "failing_step": [
+        "^the serve warned that the Proton storage is full, naming \"([^\"]*)\"$"
+      ]
     }
   ]
 }

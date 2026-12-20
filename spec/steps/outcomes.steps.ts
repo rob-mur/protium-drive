@@ -57,6 +57,12 @@ Then(/^the write fails as a conflict$/, function (this: DriveWorld) {
   refusedWith(this, last(this, "write"), "PUT", 409);
 });
 
+Then(/^the write fails as insufficient storage, saying the Proton storage is full$/, function (this: DriveWorld) {
+  const write = last(this, "write");
+  refusedWith(this, write, "PUT", 507);
+  says(write, "Proton storage is full");
+});
+
 // --- the Drive's events -------------------------------------------------------------------------
 
 Then(/^the serve read the Drive's events (\d+) times, and the Drive listed no folder$/, function (this: DriveWorld, times: string) {

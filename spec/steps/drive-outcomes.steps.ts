@@ -145,3 +145,27 @@ Then(/^the Drive holds "([^"]*)" as the node it was, outside its trash, and its 
     return trashed.length === 0 ? undefined : `the Drive's trash holds ${trashed.map((each) => `"${each.name}" (${each.uid})`).join(", ")}`;
   }, 0);
 });
+
+// A refused upload of a new file leaves nothing: no node at the path, in or out of the trash.
+Then(/^the Drive holds no part of "([^"]*)"$/, async function (this: DriveWorld, path: string) {
+  const name = path.split("/").at(-1);
+  await drive(this, async (control) => {
+    if (await control.nodeIfAny(path)) return `the Drive holds "${path}"`;
+    const trashed = (await control.trashed()).filter((node) => node.name === name);
+    return trashed.length === 0 ? undefined : `the Drive's trash holds "${name}"`;
+  }, 0);
+});
+
+// A refused new revision leaves the file as it was: same node, and its one revision still active.
+Then(/^the Drive keeps "([^"]*)" as the node it was, with its one revision "([^"]*)" still the active one$/, async function (this: DriveWorld, path: string, text: string) {
+  const uid = arranged(this, path);
+  await drive(this, async (control) => {
+    const node = await control.nodeIfAny(path);
+    if (!node) return `the Drive holds no "${path}" outside the trash`;
+    if (node.uid !== uid) return `"${path}" is the node ${node.uid}, not ${uid}, the node it was`;
+    const revisions = await control.revisions(path);
+    const states = revisions.map((revision) => revision.state);
+    if (states.length !== 1 || states[0] !== "active") return `"${path}" has the revisions ${JSON.stringify(states)}, not one active revision`;
+    return holdsContaining(control, path, text);
+  }, 0);
+});

@@ -103,6 +103,18 @@ Given(/^the Drive refuses the next upload into "([^"]*)" because the name exists
   fault(this, "name-clash", "getFileUploader", folder);
 });
 
+// An upload into a folder is a new file, and an upload into a file is a new revision of it, so the
+// fault waits on both calls: the upload meets the one it makes. A mount tries a refused write
+// again, so a scenario that keeps the storage full across its tries refuses more than one upload.
+Given(
+  /^the Drive refuses the next (?:(\d+) )?uploads? into "([^"]*)" because the storage is full$/,
+  function (this: DriveWorld, count: string | null, path: string) {
+    const times = count ? Number(count) : 1;
+    fault(this, "storage-full", "getFileUploader", path, times);
+    fault(this, "storage-full", "getFileRevisionUploader", path, times);
+  },
+);
+
 // --- what Proton's requirement headers say on each Drive call of the serve ---------------
 
 Given(/^Proton requires SDK (\d+\.\d+\.\d+) or newer$/, function (this: DriveWorld, version: string) {

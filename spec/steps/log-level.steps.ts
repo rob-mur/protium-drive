@@ -155,6 +155,13 @@ Then(/^the serve logged one warning that names "([^"]*)"$/, async function (this
   claim(warnings.length === 1, () => `the serve logged ${warnings.length} warnings that name "/${path}", not one:\n${warnings.join("\n")}\n${this.whatHappened()}`);
 });
 
+// A mount tries a refused write again, so the serve may warn once for each try.
+Then(/^the serve warned that the Proton storage is full, naming "([^"]*)"$/, async function (this: DriveWorld, path: string) {
+  const warnings = await warningsSaying(this, "Proton storage is full");
+  claim(warnings.length > 0, () => `the serve wrote no warning that says the Proton storage is full.\n${this.whatHappened()}`);
+  claim(warnings.every((warning) => warning.includes(`/${path}`)), () => `a warning that the Proton storage is full does not name "/${path}":\n${warnings.join("\n")}\n${this.whatHappened()}`);
+});
+
 Then(/^the serve warned once "([^"]*)", (ending|without) "([^"]*)"$/, async function (this: DriveWorld, text: string, how: string, rest: string) {
   const warnings = await warningsSaying(this, text);
   claim(warnings.length > 0, () => `the serve wrote no warning that says "${text}".\n${this.whatHappened()}`);

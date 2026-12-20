@@ -59,3 +59,21 @@ Feature: Drive failures reach the client as HTTP statuses
     And the next upload into "Photos" moves a tenth of its bytes each minute
     When the user writes "sand and sea" to "Photos/beach.jpg" while 10 minutes pass
     Then within 10 seconds the Drive holds "Photos/beach.jpg" containing "sand and sea"
+
+  @id:an-upload-refused-for-full-storage-reaches-the-user-as-insufficient-storage
+  Scenario: An upload the Drive refuses because the storage is full reaches the user as insufficient storage, and the serve says why
+    Given a Drive whose My files holds the folder "Photos"
+    And the Drive refuses the next upload into "Photos" because the storage is full
+    When the user writes "sand and sea" to "Photos/beach.jpg"
+    Then the write fails as insufficient storage, saying the Proton storage is full
+    And the serve logged one warning that names "Photos/beach.jpg"
+    And the serve warned that the Proton storage is full, naming "Photos/beach.jpg"
+    And the Drive holds no part of "Photos/beach.jpg"
+
+  @id:a-change-refused-for-full-storage-reaches-the-user-as-insufficient-storage
+  Scenario: A change to a file that the Drive refuses because the storage is full reaches the user as insufficient storage, and the file keeps its earlier revision
+    Given a Drive whose My files holds the file "Photos/beach.jpg" containing "sand and sea"
+    And the Drive refuses the next upload into "Photos/beach.jpg" because the storage is full
+    When the user writes "sand and snow" to "Photos/beach.jpg"
+    Then the write fails as insufficient storage, saying the Proton storage is full
+    And the Drive keeps "Photos/beach.jpg" as the node it was, with its one revision "sand and sea" still the active one

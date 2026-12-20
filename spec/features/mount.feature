@@ -95,3 +95,12 @@ Feature: Mounting the Drive as a folder
     When the user writes "sand and snow" to the mounted file "Photos/new.jpg"
     And the user reads the mounted file "Photos/new.jpg"
     Then within 4 seconds the Drive holds "Photos/new.jpg" containing "sand and snow"
+
+  @id:a-write-through-the-mount-refused-for-full-storage-stays-pending
+  Scenario: A write through the mount that the Drive refuses because the storage is full stays pending, and the serve says why
+    Given a Drive whose My files holds the folder "Photos"
+    And the Drive refuses the next 10 uploads into "Photos" because the storage is full
+    And the user mounts the Drive at a folder
+    When the user writes "sand and snow" to the mounted file "Photos/new.jpg"
+    Then within 90 seconds the mount's latest count of pending uploads is "1 upload pending"
+    And the serve warned that the Proton storage is full, naming "Photos/new.jpg"

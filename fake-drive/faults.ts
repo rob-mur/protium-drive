@@ -18,6 +18,9 @@
  * - `integrity` (`getFileDownloader` only): the download fails with `IntegrityError` before its
  *   first byte.
  * - `name-clash` (`getFileUploader` only): `NodeWithSameNameExistsValidationError`.
+ * - `storage-full` (`getFileUploader`, `getFileRevisionUploader`): `ValidationError` with code
+ *   200001 (`INSUFFICIENT_QUOTA`), as the SDK raises Proton's refusal of an upload for a full
+ *   account. The Drive keeps no part of the upload.
  * - `trash-refused` (`trashNodes` only): the call succeeds, but its answer refuses the node at the
  *   fault's path with `ServerError`, as the SDK yields a node that Proton's trash answer refuses.
  *   The node stays where it was; the other nodes of the call go to the trash.
@@ -36,11 +39,11 @@
  *   until another upload on this client ends (it commits or fails), as when the SDK's upload queue
  *   is full until a running upload leaves it. It fails with `AbortError` if its signal aborts first.
  */
-import { AbortError, ConnectionError, IntegrityError, NodeWithSameNameExistsValidationError, RateLimitedError, ServerError } from '@protontech/drive-sdk';
+import { AbortError, ConnectionError, IntegrityError, NodeWithSameNameExistsValidationError, RateLimitedError, ServerError, ValidationError } from '@protontech/drive-sdk';
 
 import { NAME_TAKEN, type SdkSurface } from './drive.ts';
 
-export const FAULT_KINDS = ['rate-limited', 'server-error', 'unreachable', 'integrity', 'name-clash', 'trash-refused', 'upload-part-way', 'upload-stall', 'upload-slow', 'upload-wait', 'upload-queued'] as const;
+export const FAULT_KINDS = ['rate-limited', 'server-error', 'unreachable', 'integrity', 'name-clash', 'storage-full', 'trash-refused', 'upload-part-way', 'upload-stall', 'upload-slow', 'upload-wait', 'upload-queued'] as const;
 export type FaultKind = (typeof FAULT_KINDS)[number];
 export type Operation = keyof SdkSurface;
 
@@ -71,6 +74,7 @@ export const OPERATIONS: readonly Operation[] = [
 const ONLY_ON: Partial<Record<FaultKind, readonly Operation[]>> = {
     integrity: ['getFileDownloader'],
     'name-clash': ['getFileUploader'],
+    'storage-full': ['getFileUploader', 'getFileRevisionUploader'],
     'trash-refused': ['trashNodes'],
     'upload-part-way': ['getFileUploader', 'getFileRevisionUploader'],
     'upload-stall': ['getFileUploader', 'getFileRevisionUploader'],
@@ -100,6 +104,9 @@ export class Faults {
     }
 }
 
+/** The code Proton gives, and the SDK keeps on its `ValidationError`, when the account's storage is full. */
+export const INSUFFICIENT_QUOTA = 200001;
+
 /** The error the SDK raises for a fault of `kind`. */
 export function faultError(kind: FaultKind): Error {
     switch (kind) {
@@ -113,6 +120,8 @@ export function faultError(kind: FaultKind): Error {
             return new IntegrityError('fake-drive: the data failed verification');
         case 'name-clash':
             return new NodeWithSameNameExistsValidationError('fake-drive: a node with this name already exists', NAME_TAKEN, undefined, false);
+        case 'storage-full':
+            return new ValidationError('fake-drive: there is not enough storage left on the account', INSUFFICIENT_QUOTA);
         case 'trash-refused':
             return new ServerError('fake-drive: the Drive refused to trash the node');
         case 'upload-part-way':

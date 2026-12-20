@@ -10,11 +10,12 @@ import {
     NodeWithSameNameExistsValidationError,
     RateLimitedError,
     ServerError,
+    ValidationError,
 } from '@protontech/drive-sdk';
 
 import { FakeClock } from './clock.ts';
 import { FakeDrive, FakeDriveClient, NAME_TAKEN, SCOPE_ID } from './drive.ts';
-import { type Fault, FaultError, Faults } from './faults.ts';
+import { type Fault, FaultError, Faults, INSUFFICIENT_QUOTA } from './faults.ts';
 
 let dir: string;
 let drive: FakeDrive;
@@ -274,6 +275,32 @@ describe('a name clash on an upload', () => {
     });
 });
 
+describe('an upload refused because the storage is full', () => {
+    test('refuses the next upload into the folder with ValidationError 200001, keeps no part of it, then lets one through', async () => {
+        drive.add('Photos', { type: 'folder' });
+        faults.add({ kind: 'storage-full', operation: 'getFileUploader', path: 'Photos' });
+
+        const error = await upload('Photos', 'beach.jpg', 'sand and sea').catch((e: unknown) => e);
+        expect(error).toBeInstanceOf(ValidationError);
+        expect(error).not.toBeInstanceOf(NodeWithSameNameExistsValidationError);
+        expect(error).toMatchObject({ code: INSUFFICIENT_QUOTA });
+        expect(() => drive.nodeAt('Photos/beach.jpg')).toThrow();
+        await upload('Photos', 'beach.jpg', 'sand and sea');
+        expect(new TextDecoder().decode(drive.content('Photos/beach.jpg'))).toBe('sand and sea');
+    });
+
+    test('refuses the next revision of the file with ValidationError 200001, and keeps the earlier revision active', async () => {
+        drive.add('Photos/beach.jpg', { type: 'file', content: bytes('sand and sea') });
+        faults.add({ kind: 'storage-full', operation: 'getFileRevisionUploader', path: 'Photos/beach.jpg' });
+
+        const error = await overwrite('Photos/beach.jpg', 'sand and snow').catch((e: unknown) => e);
+        expect(error).toBeInstanceOf(ValidationError);
+        expect(error).toMatchObject({ code: INSUFFICIENT_QUOTA });
+        expect(drive.revisions('Photos/beach.jpg').map((revision) => revision.state)).toEqual(['active']);
+        expect(new TextDecoder().decode(drive.content('Photos/beach.jpg'))).toBe('sand and sea');
+    });
+});
+
 describe('an upload that fails part-way', () => {
     test('reads part of the content, fails, and leaves no new file in the Drive', async () => {
         drive.add('Photos', { type: 'folder' });
@@ -505,6 +532,7 @@ describe('setting a fault', () => {
             { kind: 'unreachable', operation: 'getNode' },
             { kind: 'integrity', operation: 'iterateFolderChildrenNodeUids', path: 'a' },
             { kind: 'name-clash', operation: 'getFileRevisionUploader', path: 'a' },
+            { kind: 'storage-full', operation: 'createFolder', path: 'a' },
             { kind: 'trash-refused', operation: 'moveNodes', path: 'a' },
             { kind: 'upload-part-way', operation: 'getFileDownloader', path: 'a' },
             { kind: 'upload-stall', operation: 'getFileDownloader', path: 'a' },
