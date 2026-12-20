@@ -71,6 +71,10 @@ Given(/^the Drive rate-limits the next listing of "([^"]*)"$/, function (this: D
   fault(this, "rate-limited", LISTING, path);
 });
 
+Given(/^the Drive rate-limits the next upload into "([^"]*)"$/, function (this: DriveWorld, folder: string) {
+  fault(this, "rate-limited", "getFileUploader", folder);
+});
+
 Given(/^the Drive answers the next trash of "([^"]*)" with a server error$/, function (this: DriveWorld, path: string) {
   fault(this, "server-error", "trashNodes", path);
 });

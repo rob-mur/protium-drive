@@ -77,3 +77,17 @@ Feature: Drive failures reach the client as HTTP statuses
     When the user writes "sand and snow" to "Photos/beach.jpg"
     Then the write fails as insufficient storage, saying the Proton storage is full
     And the Drive keeps "Photos/beach.jpg" as the node it was, with its one revision "sand and sea" still the active one
+
+  # Red on main: the serve logs a second rate-limit warning for the try the pause refuses (#293).
+  @id:an-upload-through-the-mount-that-the-drive-rate-limits-reaches-the-drive-once-after-the-pause
+  Scenario: An upload through the mount that the Drive rate-limits waits out the pause, then reaches the Drive once
+    Given a Drive whose My files holds the folder "Photos"
+    And the Drive rate-limits the next upload into "Photos"
+    And the user mounts the Drive at a folder
+    When the user writes "sand and snow" to the mounted file "Photos/new.jpg"
+    And the mount tries the upload of "Photos/new.jpg" again while the rate-limit pause lasts, and then the 30 seconds of the pause pass
+    Then the Drive was asked for no uploader of "Photos/new.jpg" during the pause
+    And within 90 seconds the Drive holds "Photos/new.jpg" containing "sand and snow"
+    And within 90 seconds the mount's latest count of pending uploads is "0 uploads pending"
+    And the Drive was asked for 2 uploaders and no revision uploader
+    And the serve logged one rate-limit warning

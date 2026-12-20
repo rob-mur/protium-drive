@@ -62,6 +62,14 @@
       "expected_status": "green"
     },
     {
+      "id": "an-upload-through-the-mount-that-the-drive-rate-limits-reaches-the-drive-once-after-the-pause",
+      "path": "spec/features/error-mapping.feature",
+      "expected_status": "red",
+      "failing_step": [
+        "^the serve logged one rate-limit warning$"
+      ]
+    },
+    {
       "id": "binary-reports-its-revision",
       "path": "spec/features/identity.feature",
       "expected_status": "green"

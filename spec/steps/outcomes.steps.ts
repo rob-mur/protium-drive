@@ -203,6 +203,34 @@ Then(/^within (\d+) seconds the mount's latest count of pending uploads is "([^"
   );
 });
 
+// The pause holds every Proton call back, so the only uploader the Drive gave during it is the one
+// it rate-limited.
+Then(/^the Drive was asked for no uploader of "([^"]*)" during the pause$/, function (this: DriveWorld, path: string) {
+  const paused = this.pausedUpload;
+  claim(paused?.path === path, () => `no upload of "${path}" was tried during a pause.\n${this.whatHappened()}`);
+  claim(paused.callsAtEnd, () => `the Drive's calls could not be read as the pause ended.\n${this.whatHappened()}`);
+  const asked = method(paused.callsAtEnd, "getFileUploader");
+  claim(asked === 1, () => `the Drive was asked for ${asked} uploader(s) up to the end of the pause, not only the one it rate-limited.\n${this.whatHappened()}`);
+  claim(paused.refusals >= 2, () => `the serve refused the upload of "${path}" ${paused.refusals} time(s) in the pause, so the mount never tried it again in it.\n${this.whatHappened()}`);
+});
+
+// The rate-limited uploader and one more: the file reached the Drive once, as one node of one revision.
+Then(/^the Drive was asked for 2 uploaders and no revision uploader$/, async function (this: DriveWorld) {
+  const calls = await this.control?.calls();
+  const uploads = `${method(calls, "getFileUploader")} uploader(s) and ${method(calls, "getFileRevisionUploader")} revision uploader(s)`;
+  claim(method(calls, "getFileUploader") === 2 && method(calls, "getFileRevisionUploader") === 0, () => `the Drive was asked for ${uploads}.\n${this.whatHappened()}`);
+});
+
+// A step of its own, so that while the scenario is frozen red on this claim alone (#293), a failure
+// in any claim above fails at a step the lock does not declare. The serve's own log lines start
+// with their level; rclone's do not.
+Then(/^the serve logged one rate-limit warning$/, function (this: DriveWorld) {
+  const mount = this.mount;
+  claim(mount, () => `the mount was never started.\n${this.whatHappened()}`);
+  const warnings = mount.process.output.split("\n").filter((line) => line.startsWith("warn:") && line.includes("Proton rate limit"));
+  claim(warnings.length === 1, () => `the serve logged ${warnings.length} rate-limit warnings, not 1:\n${warnings.join("\n")}\n${this.whatHappened()}`);
+});
+
 Then(/^the mount exits 0 on its own, and the folder is no longer mounted$/, function (this: DriveWorld) {
   const mount = this.mount;
   claim(mount, () => `the mount was never started.\n${this.whatHappened()}`);

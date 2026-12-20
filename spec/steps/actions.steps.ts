@@ -141,6 +141,13 @@ When(/^the user starts the mount$/, async function (this: DriveWorld) {
   await this.ensureMounted();
 });
 
+When(
+  /^the mount tries the upload of "([^"]*)" again while the rate-limit pause lasts, and then the (\d+) seconds of the pause pass$/,
+  async function (this: DriveWorld, path: string, seconds: string) {
+    await this.retryMountedUploadThroughPause(path, Number(seconds));
+  },
+);
+
 When(/^the mount and every process it started are killed before the write reaches the Drive$/, async function (this: DriveWorld) {
   await this.killMountAndItsProcesses();
 });

@@ -206,6 +206,11 @@ export class DriveWorld extends World {
   overwritingMove?: { from: string; to: string; answer: RawAnswer };
   mountedRead?: { file: MountOutcome; folder: MountOutcome };
   mountedWrite?: MountOutcome;
+  /**
+   * An upload the mount tried during a rate-limit pause: how many times the mount's serve had
+   * refused it as the pause ended, and the Drive's calls then.
+   */
+  pausedUpload?: { path: string; refusals: number; callsAtEnd?: CallCounts };
   /** The deletes, moves and new folders the user made at the mount point, oldest first. */
   readonly mountedChanges: { what: string; outcome: MountOutcome }[] = [];
   /** A `mount` a When ran to its end, and what the folder held after it. */
@@ -983,6 +988,25 @@ export class DriveWorld extends World {
   }
 
   /**
+   * Waits until the mount's serve has refused the upload of `path` twice, so the mount has tried
+   * it again during the rate-limit pause, records the Drive's calls then, and moves the Drive's
+   * clock on by `seconds`, the length of the pause.
+   */
+  async retryMountedUploadThroughPause(path: string, seconds: number): Promise<void> {
+    const mount = await this.ensureMounted();
+    const refusals = () => refusedPuts(mount.process.output, path);
+    const retried = await poll(() => refusals() >= 2, { withinMs: MOUNT_MS }).then(
+      () => true,
+      () => false,
+    );
+    if (!retried) this.trouble(`the mount did not try the upload of ${path} again within ${MOUNT_MS / 1000} s; the serve refused it ${refusals()} time(s)`);
+    this.pausedUpload = { path, refusals: refusals(), callsAtEnd: await this.calls(mount) };
+    const control = mount.control;
+    if (control) await this.attempt(`moving the clock on ${seconds} s`, () => control.advanceClock(seconds));
+    else this.trouble(`no control channel to move the clock on ${seconds} s`);
+  }
+
+  /**
    * Empties the folder rclone keeps the mount's files in, as a new machine or a cleared cache has
    * it, so the next mount reads each file from the Drive. The mount must have ended first.
    */
@@ -1167,6 +1191,12 @@ async function listening(running: Running, line: RegExp, hidesInfo: boolean, ms:
     return url !== undefined && (await answersHttp(url));
   }, ms);
   return ready ? url : undefined;
+}
+
+/** How many times the serve's log in `output` says it answered a `PUT` of `path` with 503. */
+function refusedPuts(output: string, path: string): number {
+  const said = `PUT /${path.split("/").map(encodeURIComponent).join("/")} -> 503 `;
+  return output.split("\n").filter((line) => line.includes(said)).length;
 }
 
 /** The lines of `output` that say the mount is mounted at `mountpoint`, in any case. */
