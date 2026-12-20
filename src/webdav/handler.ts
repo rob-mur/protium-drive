@@ -32,6 +32,13 @@ export const LARGE_LISTING = 1_000;
 /** The `Retry-After` for a Drive that cannot be reached. */
 const UNREACHABLE_RETRY_SECONDS = 10;
 
+/**
+ * The codes Proton gives, and the SDK keeps on a `ValidationError`, when it refuses an upload
+ * because the account has no storage left: `INSUFFICIENT_QUOTA`, `INSUFFICIENT_SPACE` and
+ * `INSUFFICIENT_VOLUME_QUOTA`. `MAX_FILE_SIZE_FOR_FREE_USER` is not a full account.
+ */
+const STORAGE_FULL_CODES: ReadonlySet<number> = new Set([200001, 200002, 200100]);
+
 export type HandlerOptions = {
     tree: DriveTree;
     logger: Logger;
@@ -358,6 +365,10 @@ function errorResponse(error: unknown, authProblem: string | undefined, tree: Dr
     }
     if (error instanceof NodeWithSameNameExistsValidationError) {
         return text(409, error.message);
+    }
+    if (error instanceof ValidationError && error.code !== undefined && STORAGE_FULL_CODES.has(error.code)) {
+        logger.warn(`${what}: Proton storage is full: ${error.message}`);
+        return text(507, `Proton storage is full: ${error.message}`);
     }
     if (error instanceof ValidationError) {
         return text(400, error.message);

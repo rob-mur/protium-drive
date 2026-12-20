@@ -509,6 +509,35 @@ describe('PUT', () => {
         expect(tree.uploads).toEqual([]);
     });
 
+    describe('an upload Proton refuses because the storage is full', () => {
+        /** A handler whose uploads all fail with `error`, and the warnings it logs. */
+        function refusing(error: Error) {
+            const warnings: string[] = [];
+            const tree = { ...treeWithUploads({ Photos: { ...ROOT, uid: 'photos', name: 'Photos' } }), upload: async () => { throw error; } } as unknown as DriveTree;
+            const handle = createWebDavHandler({ tree, logger: { ...QUIET, warn: (line: string) => warnings.push(line) } });
+            const send = () => handle(new Request('http://127.0.0.1/Photos/beach.jpg', { method: 'PUT', headers: { 'Content-Length': '12' }, body: 'sand and sea' }));
+            return { send, warnings };
+        }
+
+        for (const code of [200001, 200002, 200100]) {
+            test(`code ${code} is 507, saying the Proton storage is full, with one warning that names the file`, async () => {
+                const { send, warnings } = refusing(new ValidationError('Insufficient storage', code));
+                const response = await send();
+                expect(response.status).toBe(507);
+                expect(await response.text()).toContain('Proton storage is full');
+                expect(warnings).toHaveLength(1);
+                expect(warnings[0]).toContain('/Photos/beach.jpg');
+                expect(warnings[0]).toContain('Proton storage is full');
+            });
+        }
+
+        test('another ValidationError, such as the free-plan file size limit, stays 400', async () => {
+            const { send, warnings } = refusing(new ValidationError('File too large for a free plan', 200003));
+            expect((await send()).status).toBe(400);
+            expect(warnings).toEqual([]);
+        });
+    });
+
     test('an explicit 0 bytes uploads an empty file', async () => {
         const { tree, response: pending } = put('/Photos/empty.txt', {
             headers: { 'Content-Length': '0' },
