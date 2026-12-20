@@ -8,7 +8,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   cd-pipeline:
-    uses: rob/continuous-delivery/.cd/workflows/main.yml@034807bfaed065dd92b33378fada8d3dfc1a7f63
+    uses: rob/continuous-delivery/.cd/workflows/main.yml@79c8be0666dfb602a001dfd5357e4473c268c63a
     with:
       acceptance-runs-on: nix-host-2cpu-4gb-fuse
       non-functional-requirements-timeout-minutes: 45
