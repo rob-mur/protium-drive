@@ -15,6 +15,12 @@ import { CONTROL_LINE, startReceiveArm } from '../fake-drive/receive-arm.ts';
 const DIRS: string[] = [];
 const QUIET = createLogger('error');
 
+/**
+ * The budget for a test that signs in against the fake drive and serves. The
+ * sign-in alone has taken over 5 s, bun's default, on a loaded CI runner (#287).
+ */
+const SIGN_IN_TIMEOUT_MS = 60_000;
+
 function scratch(label: string): string {
     const dir = mkdtempSync(join(tmpdir(), `pdm-serve-${label}-XXXXXX`));
     DIRS.push(dir);
@@ -105,7 +111,7 @@ describe('serveCommand', () => {
 
         expect(code).toBe(NEEDS_LOGIN);
         expect(errors).toEqual([REFUSED_SESSION('2026-11-11T10:00:00.000Z')]);
-    });
+    }, SIGN_IN_TIMEOUT_MS);
 
     test('serves an empty Drive: the root listing is empty', async () => {
         const stateDir = scratch('state');
@@ -128,7 +134,7 @@ describe('serveCommand', () => {
         // The root is there; it has no children to list.
         expect(body).toContain('resourcetype><D:collection');
         expect(body.split('<D:response>').length - 1).toBe(1);
-    });
+    }, SIGN_IN_TIMEOUT_MS);
 
     test('logs one line per request to stderr, level via PDM_LOG_LEVEL', async () => {
         const stateDir = scratch('state');
@@ -147,7 +153,7 @@ describe('serveCommand', () => {
         const requestLines = infos.filter((line) => line.includes('->'));
         expect(requestLines.some((line) => line.startsWith('OPTIONS / -> 200'))).toBeTrue();
         expect(requestLines.some((line) => line.startsWith('PROPFIND /nope -> 404'))).toBeTrue();
-    });
+    }, SIGN_IN_TIMEOUT_MS);
 
     test('warns when the host is not loopback: the traffic is not encrypted', async () => {
         const stateDir = scratch('state');
@@ -161,7 +167,7 @@ describe('serveCommand', () => {
         abort.abort();
         expect(await serving).toBe(0);
         expect(warns).toContain(LOOPBACK_WARNING('0.0.0.0'));
-    });
+    }, SIGN_IN_TIMEOUT_MS);
 
     test('never warns for the loopback hosts', async () => {
         const stateDir = scratch('state');
@@ -176,7 +182,7 @@ describe('serveCommand', () => {
         abort.abort();
         expect(await serving).toBe(0);
         expect(warns).toEqual([]);
-    });
+    }, SIGN_IN_TIMEOUT_MS);
 
     test('PUT writes a new file with one revision, its media type, and its size declared first', async () => {
         const stateDir = scratch('state');
@@ -204,7 +210,7 @@ describe('serveCommand', () => {
         expect(beach.revisions[0].declaredSize).toBe(12);
         const content = readFileSync(join(driveDir, 'blobs', beach.revisions[0].blob));
         expect(content.toString()).toBe('sand and sea');
-    });
+    }, SIGN_IN_TIMEOUT_MS);
 
     test('PUT over an existing file adds a revision and keeps the old content', async () => {
         const stateDir = scratch('state');
@@ -232,7 +238,7 @@ describe('serveCommand', () => {
         expect(old.toString()).toBe('sand and sea');
         const now = readFileSync(join(driveDir, 'blobs', beach.revisions[1].blob));
         expect(now.toString()).toBe('sand and snow');
-    });
+    }, SIGN_IN_TIMEOUT_MS);
 
     test('a write tells the Drive its size before it sends the bytes', async () => {
         const stateDir = scratch('state');
@@ -255,7 +261,7 @@ describe('serveCommand', () => {
 
         const beach = driveNode(driveDir, 'beach.jpg');
         expect(beach.revisions[0].declaredSize).toBe(12);
-    });
+    }, SIGN_IN_TIMEOUT_MS);
 
     test('--root serves one folder of My files as the root', async () => {
         const stateDir = scratch('state');
@@ -294,7 +300,7 @@ describe('serveCommand', () => {
         expect(body).not.toContain('Documents');
         expect(beach.status).toBe(200);
         expect(await beach.text()).toBe('sand and sea');
-    });
+    }, SIGN_IN_TIMEOUT_MS);
 
     test('--root on a folder that does not exist fails the first request naming it', async () => {
         const stateDir = scratch('state');
@@ -321,7 +327,7 @@ describe('serveCommand', () => {
 
         expect(propfind.status).toBe(500);
         expect(await propfind.text()).toContain('Root folder /Photos/immich does not exist in My files');
-    });
+    }, SIGN_IN_TIMEOUT_MS);
 
     test('a second serve on one state directory is refused, naming the first pid', async () => {        const stateDir = scratch('state');
         const driveDir = scratch('drive');
@@ -342,7 +348,7 @@ describe('serveCommand', () => {
         expect(await first).toBe(0);
         expect(String(secondError)).toContain(`pid ${process.pid}`);
         expect(String(secondError)).toContain(stateDir);
-    });
+    }, SIGN_IN_TIMEOUT_MS);
 
     test('a refused refresh answers that request 401, then stops the serve with the needs-login status', async () => {
         const stateDir = scratch('state');
@@ -384,7 +390,7 @@ describe('serveCommand', () => {
         expect(readFileSync(join(stateDir, 'session.json'), 'utf8')).toContain('refreshRejectedAt');
         // The serve still stopped in order, so it saved its listings and the event they are true up to.
         expect((await new ListingCacheFile(stateDir).read())?.rootUid).toBeString();
-    });
+    }, SIGN_IN_TIMEOUT_MS);
 
     test('a failed overwrite refuses the DELETE for 60 s on the Drive clock, then frees it', async () => {
         const stateDir = scratch('state');
@@ -429,7 +435,7 @@ describe('serveCommand', () => {
         expect(await serving).toBe(0);
 
         expect(driveNode(driveDir, 'beach.jpg').trashed).toBeDefined();
-    });
+    }, SIGN_IN_TIMEOUT_MS);
 });
 
 describe('serveCommand listing cache', () => {
@@ -468,7 +474,7 @@ describe('serveCommand listing cache', () => {
         const saved = await new ListingCacheFile(stateDir).read();
         const listed = [...saved!.listings.values()].flat().map((entry) => entry.name).sort();
         expect(listed).toEqual(['Photos', 'beach.jpg']);
-    });
+    }, SIGN_IN_TIMEOUT_MS);
 
     test('a running serve saves the listings it loaded within a minute, before any stop', async () => {
         const stateDir = scratch('state');
@@ -491,7 +497,7 @@ describe('serveCommand listing cache', () => {
 
         const listed = [...savedWhileRunning!.listings.values()].flat().map((entry) => entry.name).sort();
         expect(listed).toEqual(['Photos', 'beach.jpg']);
-    });
+    }, SIGN_IN_TIMEOUT_MS);
 
     test('a serve that cannot save the listings warns and still exits 0', async () => {
         const stateDir = scratch('state');
@@ -511,7 +517,7 @@ describe('serveCommand listing cache', () => {
         );
 
         expect(warns.some((line) => line.startsWith('Could not save the listings'))).toBe(true);
-    });
+    }, SIGN_IN_TIMEOUT_MS);
 
     test('with no event read yet, nothing is saved; once one is read, the listings are saved with it', async () => {
         const stateDir = scratch('state');
@@ -546,7 +552,7 @@ describe('serveCommand listing cache', () => {
         await serveOnce(stateDir, driveDir, async (url) => {
             expect(await names(url, 'Photos/')).toEqual(['Photos', 'beach.jpg', 'sun.jpg']);
         });
-    });
+    }, SIGN_IN_TIMEOUT_MS);
 });
 
 /**
