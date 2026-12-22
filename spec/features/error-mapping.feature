@@ -78,6 +78,34 @@ Feature: Drive failures reach the client as HTTP statuses
     Then the write fails as insufficient storage, saying the Proton storage is full
     And the Drive keeps "Photos/beach.jpg" as the node it was, with its one revision "sand and sea" still the active one
 
+  @id:an-upload-too-large-for-the-plan-reaches-the-user-as-content-too-large
+  Scenario: An upload the Drive refuses because the file is larger than the plan allows reaches the user as content too large, and the serve says why
+    Given a Drive whose My files holds the folder "Photos"
+    And the Drive refuses the next upload into "Photos" because the file is larger than the plan allows
+    When the user writes "sand and sea" to "Photos/beach.jpg"
+    Then the write fails as content too large, saying the file is larger than the Proton plan allows
+    And the serve logged one warning that names "Photos/beach.jpg"
+    And the serve warned that the Drive refused "Photos/beach.jpg" with code 200003, saying "the file is larger than the plan allows"
+    And the Drive holds no part of "Photos/beach.jpg"
+
+  @id:an-upload-into-a-full-folder-reaches-the-user-as-a-bad-request
+  Scenario: An upload the Drive refuses because the folder is full reaches the user as a bad request, and the serve says why
+    Given a Drive whose My files holds the folder "Photos"
+    And the Drive refuses the next upload into "Photos" because the folder is full
+    When the user writes "sand and sea" to "Photos/beach.jpg"
+    Then the write fails as a bad request, saying "the folder is full"
+    And the serve logged one warning that names "Photos/beach.jpg"
+    And the serve warned that the Drive refused "Photos/beach.jpg" with code 200300, saying "the folder is full"
+
+  @id:a-new-folder-in-a-full-folder-reaches-the-user-as-a-bad-request
+  Scenario: A new folder the Drive refuses because its parent is full reaches the user as a bad request, and the serve says why
+    Given a Drive whose My files holds the folder "Photos"
+    And the Drive refuses the next new folder in "Photos" because the folder is full
+    When the user makes the folder "Photos/Trips"
+    Then making the folder fails as a bad request, saying "the folder is full"
+    And the serve logged one warning that names "Photos/Trips"
+    And the serve warned that the Drive refused "Photos/Trips" with code 200300, saying "the folder is full"
+
   # Red on main: the serve logs a second rate-limit warning for the try the pause refuses (#293).
   @id:an-upload-through-the-mount-that-the-drive-rate-limits-reaches-the-drive-once-after-the-pause
   Scenario: An upload through the mount that the Drive rate-limits waits out the pause, then reaches the Drive once

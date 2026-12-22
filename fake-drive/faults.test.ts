@@ -15,7 +15,7 @@ import {
 
 import { FakeClock } from './clock.ts';
 import { FakeDrive, FakeDriveClient, NAME_TAKEN, SCOPE_ID } from './drive.ts';
-import { type Fault, FaultError, Faults, INSUFFICIENT_QUOTA } from './faults.ts';
+import { type Fault, FaultError, Faults, INSUFFICIENT_QUOTA, MAX_FILE_SIZE_FOR_FREE_USER, TOO_MANY_CHILDREN } from './faults.ts';
 
 let dir: string;
 let drive: FakeDrive;
@@ -301,6 +301,50 @@ describe('an upload refused because the storage is full', () => {
     });
 });
 
+describe('a write refused because the file is larger than the plan allows', () => {
+    test('refuses the next upload into the folder with ValidationError 200003, and keeps no part of it', async () => {
+        drive.add('Photos', { type: 'folder' });
+        faults.add({ kind: 'file-too-large-for-plan', operation: 'getFileUploader', path: 'Photos' });
+
+        const error = await upload('Photos', 'beach.jpg', 'sand and sea').catch((e: unknown) => e);
+        expect(error).toBeInstanceOf(ValidationError);
+        expect(error).toMatchObject({ code: MAX_FILE_SIZE_FOR_FREE_USER });
+        expect(() => drive.nodeAt('Photos/beach.jpg')).toThrow();
+    });
+
+    test('refuses the next revision of the file with ValidationError 200003, and keeps the earlier revision active', async () => {
+        drive.add('Photos/beach.jpg', { type: 'file', content: bytes('sand and sea') });
+        faults.add({ kind: 'file-too-large-for-plan', operation: 'getFileRevisionUploader', path: 'Photos/beach.jpg' });
+
+        const error = await overwrite('Photos/beach.jpg', 'sand and snow').catch((e: unknown) => e);
+        expect(error).toMatchObject({ code: MAX_FILE_SIZE_FOR_FREE_USER });
+        expect(drive.revisions('Photos/beach.jpg').map((revision) => revision.state)).toEqual(['active']);
+    });
+});
+
+describe('a write refused because the folder is full', () => {
+    test('refuses the next upload into the folder with ValidationError TOO_MANY_CHILDREN, and keeps no part of it', async () => {
+        drive.add('Photos', { type: 'folder' });
+        faults.add({ kind: 'folder-full', operation: 'getFileUploader', path: 'Photos' });
+
+        const error = await upload('Photos', 'beach.jpg', 'sand and sea').catch((e: unknown) => e);
+        expect(error).toBeInstanceOf(ValidationError);
+        expect(error).not.toBeInstanceOf(NodeWithSameNameExistsValidationError);
+        expect(error).toMatchObject({ code: TOO_MANY_CHILDREN });
+        expect(() => drive.nodeAt('Photos/beach.jpg')).toThrow();
+    });
+
+    test('refuses the next new folder in the folder with ValidationError TOO_MANY_CHILDREN, and makes no folder', async () => {
+        drive.add('Photos', { type: 'folder' });
+        faults.add({ kind: 'folder-full', operation: 'createFolder', path: 'Photos' });
+
+        const error = await client.createFolder(drive.nodeAt('Photos').uid, 'Trips').catch((e: unknown) => e);
+        expect(error).toBeInstanceOf(ValidationError);
+        expect(error).toMatchObject({ code: TOO_MANY_CHILDREN });
+        expect(() => drive.nodeAt('Photos/Trips')).toThrow();
+    });
+});
+
 describe('an upload that fails part-way', () => {
     test('reads part of the content, fails, and leaves no new file in the Drive', async () => {
         drive.add('Photos', { type: 'folder' });
@@ -533,6 +577,8 @@ describe('setting a fault', () => {
             { kind: 'integrity', operation: 'iterateFolderChildrenNodeUids', path: 'a' },
             { kind: 'name-clash', operation: 'getFileRevisionUploader', path: 'a' },
             { kind: 'storage-full', operation: 'createFolder', path: 'a' },
+            { kind: 'file-too-large-for-plan', operation: 'createFolder', path: 'a' },
+            { kind: 'folder-full', operation: 'getFileRevisionUploader', path: 'a' },
             { kind: 'trash-refused', operation: 'moveNodes', path: 'a' },
             { kind: 'upload-part-way', operation: 'getFileDownloader', path: 'a' },
             { kind: 'upload-stall', operation: 'getFileDownloader', path: 'a' },

@@ -71,6 +71,10 @@ When(/^the user writes "([^"]*)" to "([^"]*)"$/, async function (this: DriveWorl
   await this.write(path, content);
 });
 
+When(/^the user makes the folder "([^"]*)"$/, async function (this: DriveWorld, path: string) {
+  await this.makeFolder(path);
+});
+
 When(/^the user's WebDAV client moves "([^"]*)" onto the existing "([^"]*)" with Overwrite set to T$/, async function (this: DriveWorld, from: string, to: string) {
   await this.moveOverwriting(from, to);
 });

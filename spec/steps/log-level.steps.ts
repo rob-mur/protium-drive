@@ -162,6 +162,12 @@ Then(/^the serve warned that the Proton storage is full, naming "([^"]*)"$/, asy
   claim(warnings.every((warning) => warning.includes(`/${path}`)), () => `a warning that the Proton storage is full does not name "/${path}":\n${warnings.join("\n")}\n${this.whatHappened()}`);
 });
 
+Then(/^the serve warned that the Drive refused "([^"]*)" with code (\d+), saying "([^"]*)"$/, async function (this: DriveWorld, path: string, code: string, reason: string) {
+  const warnings = await warningsSaying(this, `/${path}`);
+  const giving = warnings.filter((warning) => warning.includes(code) && warning.includes(reason));
+  claim(giving.length > 0, () => `no warning that names "/${path}" gives the code ${code} and says "${reason}":\n${warnings.join("\n")}\n${this.whatHappened()}`);
+});
+
 Then(/^the serve warned once "([^"]*)", (ending|without) "([^"]*)"$/, async function (this: DriveWorld, text: string, how: string, rest: string) {
   const warnings = await warningsSaying(this, text);
   claim(warnings.length > 0, () => `the serve wrote no warning that says "${text}".\n${this.whatHappened()}`);

@@ -21,6 +21,12 @@
  * - `storage-full` (`getFileUploader`, `getFileRevisionUploader`): `ValidationError` with code
  *   200001 (`INSUFFICIENT_QUOTA`), as the SDK raises Proton's refusal of an upload for a full
  *   account. The Drive keeps no part of the upload.
+ * - `file-too-large-for-plan` (`getFileUploader`, `getFileRevisionUploader`): `ValidationError`
+ *   with code 200003 (`MAX_FILE_SIZE_FOR_FREE_USER`), as the SDK raises Proton's refusal of a file
+ *   larger than the account's plan allows. The Drive keeps no part of the upload.
+ * - `folder-full` (`getFileUploader`, `createFolder`): `ValidationError` with code 200300
+ *   (`TOO_MANY_CHILDREN`), as the SDK raises Proton's refusal of a new node in a folder that holds
+ *   as many as Proton allows. The Drive keeps no part of the upload and makes no folder.
  * - `trash-refused` (`trashNodes` only): the call succeeds, but its answer refuses the node at the
  *   fault's path with `ServerError`, as the SDK yields a node that Proton's trash answer refuses.
  *   The node stays where it was; the other nodes of the call go to the trash.
@@ -43,7 +49,7 @@ import { AbortError, ConnectionError, IntegrityError, NodeWithSameNameExistsVali
 
 import { NAME_TAKEN, type SdkSurface } from './drive.ts';
 
-export const FAULT_KINDS = ['rate-limited', 'server-error', 'unreachable', 'integrity', 'name-clash', 'storage-full', 'trash-refused', 'upload-part-way', 'upload-stall', 'upload-slow', 'upload-wait', 'upload-queued'] as const;
+export const FAULT_KINDS = ['rate-limited', 'server-error', 'unreachable', 'integrity', 'name-clash', 'storage-full', 'file-too-large-for-plan', 'folder-full', 'trash-refused', 'upload-part-way', 'upload-stall', 'upload-slow', 'upload-wait', 'upload-queued'] as const;
 export type FaultKind = (typeof FAULT_KINDS)[number];
 export type Operation = keyof SdkSurface;
 
@@ -75,6 +81,8 @@ const ONLY_ON: Partial<Record<FaultKind, readonly Operation[]>> = {
     integrity: ['getFileDownloader'],
     'name-clash': ['getFileUploader'],
     'storage-full': ['getFileUploader', 'getFileRevisionUploader'],
+    'file-too-large-for-plan': ['getFileUploader', 'getFileRevisionUploader'],
+    'folder-full': ['getFileUploader', 'createFolder'],
     'trash-refused': ['trashNodes'],
     'upload-part-way': ['getFileUploader', 'getFileRevisionUploader'],
     'upload-stall': ['getFileUploader', 'getFileRevisionUploader'],
@@ -107,6 +115,12 @@ export class Faults {
 /** The code Proton gives, and the SDK keeps on its `ValidationError`, when the account's storage is full. */
 export const INSUFFICIENT_QUOTA = 200001;
 
+/** The code Proton gives when a file is larger than the account's plan allows. */
+export const MAX_FILE_SIZE_FOR_FREE_USER = 200003;
+
+/** The code Proton gives when a folder already holds as many nodes as it allows. */
+export const TOO_MANY_CHILDREN = 200300;
+
 /** The error the SDK raises for a fault of `kind`. */
 export function faultError(kind: FaultKind): Error {
     switch (kind) {
@@ -122,6 +136,10 @@ export function faultError(kind: FaultKind): Error {
             return new NodeWithSameNameExistsValidationError('fake-drive: a node with this name already exists', NAME_TAKEN, undefined, false);
         case 'storage-full':
             return new ValidationError('fake-drive: there is not enough storage left on the account', INSUFFICIENT_QUOTA);
+        case 'file-too-large-for-plan':
+            return new ValidationError('fake-drive: the file is larger than the plan allows', MAX_FILE_SIZE_FOR_FREE_USER);
+        case 'folder-full':
+            return new ValidationError('fake-drive: the folder is full', TOO_MANY_CHILDREN);
         case 'trash-refused':
             return new ServerError('fake-drive: the Drive refused to trash the node');
         case 'upload-part-way':

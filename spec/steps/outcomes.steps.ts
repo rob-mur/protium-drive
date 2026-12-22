@@ -63,6 +63,24 @@ Then(/^the write fails as insufficient storage, saying the Proton storage is ful
   says(write, "Proton storage is full");
 });
 
+Then(/^the write fails as content too large, saying the file is larger than the Proton plan allows$/, function (this: DriveWorld) {
+  const write = last(this, "write");
+  refusedWith(this, write, "PUT", 413);
+  says(write, "larger than the Proton plan allows");
+});
+
+Then(/^the write fails as a bad request, saying "([^"]*)"$/, function (this: DriveWorld, text: string) {
+  const write = last(this, "write");
+  refusedWith(this, write, "PUT", 400);
+  says(write, text);
+});
+
+Then(/^making the folder fails as a bad request, saying "([^"]*)"$/, function (this: DriveWorld, text: string) {
+  const made = last(this, "make folder");
+  refusedWith(this, made, "MKCOL", 400);
+  says(made, text);
+});
+
 // --- the Drive's events -------------------------------------------------------------------------
 
 Then(/^the serve read the Drive's events (\d+) times, and the Drive listed no folder$/, function (this: DriveWorld, times: string) {

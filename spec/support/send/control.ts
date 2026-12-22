@@ -57,7 +57,7 @@ export interface AccountReport {
   userRecordRequests: number;
 }
 
-export type FaultKind = "rate-limited" | "server-error" | "unreachable" | "integrity" | "name-clash" | "storage-full" | "trash-refused" | "upload-part-way" | "upload-stall" | "upload-slow" | "upload-wait" | "upload-queued";
+export type FaultKind = "rate-limited" | "server-error" | "unreachable" | "integrity" | "name-clash" | "storage-full" | "file-too-large-for-plan" | "folder-full" | "trash-refused" | "upload-part-way" | "upload-stall" | "upload-slow" | "upload-wait" | "upload-queued";
 
 /** A fault the next matching SDK call meets (fake-drive/faults.ts). */
 export interface Fault {

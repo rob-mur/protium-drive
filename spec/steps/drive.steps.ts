@@ -119,6 +119,21 @@ Given(
   },
 );
 
+// As for a full storage, the fault waits on both upload calls: the upload meets the one it makes.
+Given(/^the Drive refuses the next upload into "([^"]*)" because the file is larger than the plan allows$/, function (this: DriveWorld, path: string) {
+  fault(this, "file-too-large-for-plan", "getFileUploader", path);
+  fault(this, "file-too-large-for-plan", "getFileRevisionUploader", path);
+});
+
+// Only a new node fills a folder, so the fault waits on the call that adds one: a new file, or a new folder.
+Given(/^the Drive refuses the next upload into "([^"]*)" because the folder is full$/, function (this: DriveWorld, folder: string) {
+  fault(this, "folder-full", "getFileUploader", folder);
+});
+
+Given(/^the Drive refuses the next new folder in "([^"]*)" because the folder is full$/, function (this: DriveWorld, folder: string) {
+  fault(this, "folder-full", "createFolder", folder);
+});
+
 // --- what Proton's requirement headers say on each Drive call of the serve ---------------
 
 Given(/^Proton requires SDK (\d+\.\d+\.\d+) or newer$/, function (this: DriveWorld, version: string) {
