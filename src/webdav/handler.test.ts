@@ -881,11 +881,49 @@ describe('rate limit', () => {
             },
             backoff,
         } as unknown as DriveTree;
-        const handle = createWebDavHandler({ tree, logger: QUIET });
+        const warnings: string[] = [];
+        const handle = createWebDavHandler({ tree, logger: { ...QUIET, warn: (line: string) => warnings.push(line) } });
         const response = await handle(new Request('http://127.0.0.1/Photos', { method: 'PROPFIND', headers: { Depth: '1' } }));
         expect(response.status).toBe(503);
         expect(response.headers.get('Retry-After')).toBe('30');
         expect(await response.text()).toContain('rate limit');
+        expect(warnings).toEqual(['PROPFIND /Photos: Proton rate limit: slow down']);
+    });
+
+    test('a request refused during the pause is 503 with Retry-After and logs no warning', async () => {
+        const backoff = new Backoff(() => 0);
+        backoff.note(new RateLimitedError('slow down'));
+        const tree = {
+            root: async () => ROOT,
+            list: async () => [],
+            stat: async () => backoff.check(),
+            backoff,
+        } as unknown as DriveTree;
+        const warnings: string[] = [];
+        const handle = createWebDavHandler({ tree, logger: { ...QUIET, warn: (line: string) => warnings.push(line) } });
+        const response = await handle(new Request('http://127.0.0.1/Photos', { method: 'PROPFIND', headers: { Depth: '1' } }));
+        expect(response.status).toBe(503);
+        expect(response.headers.get('Retry-After')).toBe('30');
+        expect(await response.text()).toContain('Proton rate limit: waiting 30s before the next request');
+        expect(warnings).toEqual([]);
+    });
+
+    test('a request in the last second of the pause is told to retry after 1 second', async () => {
+        let now = 0;
+        const backoff = new Backoff(() => now);
+        backoff.note(new RateLimitedError('slow down'));
+        now = 29_500;
+        const tree = {
+            root: async () => ROOT,
+            list: async () => [],
+            stat: async () => backoff.check(),
+            backoff,
+        } as unknown as DriveTree;
+        const handle = createWebDavHandler({ tree, logger: QUIET });
+        const response = await handle(new Request('http://127.0.0.1/Photos', { method: 'PROPFIND', headers: { Depth: '1' } }));
+        expect(response.status).toBe(503);
+        expect(response.headers.get('Retry-After')).toBe('1');
+        expect(await response.text()).toContain('Proton rate limit: waiting 1s before the next request');
     });
 });
 

@@ -12,7 +12,7 @@ import {
 import type { Logger } from '../../vendor/proton-drive-sdk-account';
 
 import type { ByteRange } from '../drive/download';
-import { DriveError } from '../drive/errors';
+import { DriveError, PauseRefusal } from '../drive/errors';
 import type { DriveTree } from '../drive/tree';
 import { servingRequest } from '../proton/crypto-pool';
 import { FailedPutGuard } from './guard';
@@ -336,7 +336,8 @@ function modifiedOf(request: Request): Date | undefined {
 
 function errorResponse(error: unknown, authProblem: string | undefined, tree: DriveTree, logger: Logger, what: string): Response {
     if (error instanceof DriveError) {
-        if (error.status >= 500) {
+        // A refusal during a pause is not a new rate limit; the call Proton rate-limited was warned about already.
+        if (error.status >= 500 && !(error instanceof PauseRefusal)) {
             logger.warn(`${what}: ${error.message}`);
         }
         const headers: Record<string, string> = {};

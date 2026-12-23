@@ -1,6 +1,6 @@
 import { RateLimitedError } from '@protontech/drive-sdk';
 
-import { DriveError } from './errors.ts';
+import { PauseRefusal } from './errors.ts';
 
 const FIRST_COOL_DOWN_SECONDS = 30;
 const MAX_COOL_DOWN_SECONDS = 15 * 60;
@@ -20,12 +20,11 @@ export class Backoff {
 
     constructor(private readonly now: () => number = Date.now) {}
 
-    /** Throws a 503 `DriveError` carrying the seconds left while a pause is active. */
+    /** Throws a 503 `PauseRefusal` carrying the seconds left while a pause is active. */
     check(): void {
         const remainingMs = this.until - this.now();
         if (remainingMs > 0) {
-            const retryAfter = Math.ceil(remainingMs / 1000);
-            throw new DriveError(503, `Proton rate limit: waiting ${retryAfter}s before the next request`, retryAfter);
+            throw new PauseRefusal(Math.ceil(remainingMs / 1000));
         }
     }
 
