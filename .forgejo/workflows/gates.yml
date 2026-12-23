@@ -1,0 +1,13 @@
+name: gates
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited, labeled]
+concurrency:
+  group: gates-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+jobs:
+  cd-pipeline:
+    uses: rob/continuous-delivery/.cd/workflows/gates.yml@fd394770c2424bfd0f4dad9f771a0f1965e5d3f0
+    with:
+      gate-reviewer: cd-pipeline
+      runs-on: nix-host-2cpu-4gb
