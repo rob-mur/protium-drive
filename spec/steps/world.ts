@@ -22,6 +22,7 @@ import { type Answer, Binary, type Home, indent, type Running } from "../support
 import { type CallCounts, Control, CONTROL_LINE, type Fault, type Requirements } from "../support/send/control.ts";
 import { listeningAddresses, listeningPorts, type LocalAnswer, type ProcessView, processTree, rawRequest } from "../support/send/local.ts";
 import {
+  freeSpaceMounted,
   isMounted,
   leaveKilledMount,
   listMounted,
@@ -37,7 +38,7 @@ import {
   writeMounted,
 } from "../support/send/mount.ts";
 import { describe as describeOutcome, type Outcome, Rclone, refusal } from "../support/send/rclone.ts";
-import { moveOverwriting, propfindWholeTree, type RawAnswer } from "../support/send/webdav.ts";
+import { moveOverwriting, propfindFolder, propfindWholeTree, type RawAnswer } from "../support/send/webdav.ts";
 
 // A listing of 5000 photos through a cold serve, or a mount, takes a while.
 setDefaultTimeout(300_000);
@@ -142,6 +143,8 @@ export class DriveWorld extends World {
   /** What Proton's requirement headers say on each Drive call of the serve; none when empty. */
   readonly requirements: Requirements = {};
   refusesNextRefresh = false;
+  /** The Drive fails the serve's next request for the user record (`/core/v4/users`). */
+  failsNextUserRecord = false;
   /** Proton refused the stored session before the scenario's first When. */
   sessionRefused = false;
   root?: string;
@@ -204,6 +207,10 @@ export class DriveWorld extends World {
   wholeTree?: { answer: RawAnswer; callsBefore?: CallCounts; callsAfter?: CallCounts };
   /** A raw `MOVE` onto an existing file, with `Overwrite: T`, that a WebDAV client sent to the serve. */
   overwritingMove?: { from: string; to: string; answer: RawAnswer };
+  /** The raw `PROPFIND`s with `Depth: 0` a WebDAV client sent to the serve, oldest first. */
+  readonly folderProperties: { path: string; answer: RawAnswer }[] = [];
+  /** What `df` said about the mounted folder. */
+  mountedFreeSpace?: MountOutcome;
   mountedRead?: { file: MountOutcome; folder: MountOutcome };
   mountedWrite?: MountOutcome;
   /**
@@ -556,7 +563,7 @@ export class DriveWorld extends World {
   /** The arranged faults, the refused refresh and the requirements, set once, on the first process with a Receive arm. */
   private async setFaults(serving: Serving): Promise<void> {
     const requires = Object.keys(this.requirements).length > 0;
-    if (this.faultsSet || (this.faults.length === 0 && !this.refusesNextRefresh && !requires)) return;
+    if (this.faultsSet || (this.faults.length === 0 && !this.refusesNextRefresh && !this.failsNextUserRecord && !requires)) return;
     this.faultsSet = true;
     const control = serving.control;
     if (!control) {
@@ -565,6 +572,7 @@ export class DriveWorld extends World {
     }
     for (const fault of this.faults) await this.attempt(`setting the fault ${JSON.stringify(fault)}`, () => control.addFault(fault));
     if (this.refusesNextRefresh) await this.attempt("making the account refuse the next refresh", () => control.refuseNextRefresh());
+    if (this.failsNextUserRecord) await this.attempt("making the account fail the next user-record request", () => control.failNextUserRecord());
     if (requires) await this.attempt(`setting the requirements ${JSON.stringify(this.requirements)}`, () => control.setRequirements(this.requirements));
   }
 
@@ -707,6 +715,12 @@ export class DriveWorld extends World {
     const callsBefore = await this.calls(serving);
     const answer = await propfindWholeTree(serving.url, path, serving.credential);
     this.wholeTree = { answer, callsBefore, callsAfter: await this.calls(serving) };
+  }
+
+  /** Sends a `PROPFIND` with `Depth: 0` on the folder `path` (`""` for the served root) `times` times. */
+  async askFolderProperties(path: string, times = 1): Promise<void> {
+    const serving = await this.ensureServing();
+    for (let i = 0; i < times; i++) this.folderProperties.push({ path, answer: await propfindFolder(serving.url, path, serving.credential) });
   }
 
   async moveOverwriting(from: string, to: string): Promise<void> {
@@ -957,6 +971,11 @@ export class DriveWorld extends World {
     this.mountedListings.push({ path, outcome: await listMounted(join(mountpoint, path)) });
   }
 
+  async askMountedFreeSpace(): Promise<void> {
+    const { mountpoint } = await this.ensureMounted();
+    this.mountedFreeSpace = await freeSpaceMounted(mountpoint);
+  }
+
   async writeMountedFile(path: string, text: string): Promise<void> {
     const { mountpoint } = await this.ensureMounted();
     this.mountedWrite = await writeMounted(join(mountpoint, path), new TextEncoder().encode(text));
@@ -1124,6 +1143,13 @@ export class DriveWorld extends World {
     if (this.overwritingMove) {
       const { from, to, answer } = this.overwritingMove;
       lines.push(indent(`MOVE ${from} onto ${to}, Overwrite: T: ${answer.status ?? `no answer (${answer.error})`}\n${answer.body}`.trimEnd()));
+    }
+    for (const { path, answer } of this.folderProperties.slice(-1)) {
+      lines.push(indent(`PROPFIND /${path}, Depth: 0 (the last of ${this.folderProperties.length}): ${answer.status ?? `no answer (${answer.error})`}\n${answer.body}`.trimEnd()));
+    }
+    if (this.mountedFreeSpace) {
+      const outcome = this.mountedFreeSpace;
+      lines.push(indent(`${outcome.command}: exited ${outcome.exitCode}${outcome.timedOut ? ", timed out" : ""}\n${new TextDecoder().decode(outcome.stdout)}${outcome.stderr}`.trimEnd()));
     }
     if (this.serveListensOn) lines.push(`  the serve's port listened on: ${this.serveListensOn.join(", ") || "nothing"}`);
     for (const request of this.localRequests) lines.push(indent(`${request.who} listed ${request.path}:\n${request.answer.text}`.trimEnd()));

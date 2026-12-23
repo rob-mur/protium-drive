@@ -269,7 +269,16 @@ describe('the control channel of the clock, the faults and the account', () => {
                 { used: 'refresh-2', outcome: 'refused' },
             ],
             refuseNextRefresh: false,
+            userRecordRequests: 0,
         });
+    });
+
+    test('fails the next request for the user record, and reports how many came', async () => {
+        const { auth, accountApi } = await account.initAccount({ authClientId: 'external-drive', credentials: memoryCredentials() });
+        await auth.authViaWeb(() => void setTimeout(() => account.approve(), 1));
+        expect(await json(send('/account/fail-next-user-record'))).toEqual({ failNextUserRecord: true });
+        await expect(accountApi.users()).rejects.toMatchObject({ httpCode: 500 });
+        expect(await json(fetch(at('/account')))).toMatchObject({ userRecordRequests: 1 });
     });
 
     test('a channel started with no clock, faults, account or requirements has none of their routes', async () => {

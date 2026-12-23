@@ -86,12 +86,12 @@ afterEach(() => {
 });
 
 async function signIn(account: FakeAccount, credentials = new TestCredentials()) {
-    const { auth, apiClient } = await account.initAccount({ authClientId: 'external-drive', credentials });
+    const { auth, apiClient, accountApi } = await account.initAccount({ authClientId: 'external-drive', credentials });
     const urls: string[] = [];
     const done = auth.authViaWeb((url) => void urls.push(url));
     while (urls.length === 0) await Bun.sleep(1);
     expect(account.approve()).toBe(1);
-    return { auth, apiClient, credentials, urls, session: await done };
+    return { auth, apiClient, accountApi, credentials, urls, session: await done };
 }
 
 describe('the session-fork sign-in', () => {
@@ -456,5 +456,27 @@ describe('a saved session', () => {
         await account.initAccount({ authClientId: 'external-drive', credentials });
         await expect(client.getMyFilesRootFolder()).rejects.toMatchObject({ statusCode: 401 });
         expect(credentials.log.at(-1)).toBe('signOut');
+    });
+});
+
+describe('the user record', () => {
+    test("answers the account's storage, counts each request, and fails the next one when told to", async () => {
+        const account = FakeAccount.open(dir, undefined, () => ({ used: 4096, max: 8192 }));
+        const { accountApi } = await signIn(account);
+        expect(await accountApi.users()).toEqual({ Code: 1000, User: { UsedSpace: 4096, MaxSpace: 8192 } });
+
+        account.failNextUserRecordRequest();
+        await expect(accountApi.users()).rejects.toMatchObject({ httpCode: 500 });
+        expect(await accountApi.users()).toMatchObject({ User: { UsedSpace: 4096 } });
+        expect(account.report()).toMatchObject({ userRecordRequests: 3 });
+    });
+
+    test('authorizes as the Drive does: after a refused refresh, the request fails as unauthorized', async () => {
+        const account = FakeAccount.open(dir, undefined, () => ({ used: 4096, max: 8192 }));
+        const { accountApi } = await signIn(account);
+        account.refuseNextRefresh();
+        account.expireAccessToken();
+        await expect(accountApi.users()).rejects.toMatchObject({ statusCode: 401 });
+        expect(account.report().refreshes).toEqual([{ used: 'refresh-1', outcome: 'refused' }]);
     });
 });

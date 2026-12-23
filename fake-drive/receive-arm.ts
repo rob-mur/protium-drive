@@ -9,7 +9,8 @@
  *   account's access token first, and meets the faults the control channel sets (faults.ts).
  * - `account` stands in for the vendored account module: the product calls
  *   `account.initAccount({ authClientId, credentials })` in place of the module's `initAccount`,
- *   with its own `SessionCredentials`, and uses the `auth` and `apiClient` it returns (account.ts).
+ *   with its own `SessionCredentials`, and uses the `auth`, `apiClient` and `accountApi` it returns
+ *   (account.ts). `accountApi.users()` answers the storage that `space` in `DIR/drive.json` gives.
  * - `clock` is the `now()` and the timers to use in place of the real ones (clock.ts). The Drive's
  *   event scheduler runs on it too.
  * - `onResponse(hook)` runs `hook` after each call of `client`, as ky runs an `afterResponse` hook,
@@ -58,7 +59,7 @@ export async function startReceiveArm(dir: string, options: ReceiveArmOptions = 
     const print = options.print ?? ((line: string) => process.stderr.write(`${line}\n`));
     const drive = FakeDrive.open(dir);
     const clock = new FakeClock();
-    const account = FakeAccount.open(dir, clock);
+    const account = FakeAccount.open(dir, clock, () => drive.space);
     const faults = new Faults();
     const requirements = new Requirements();
     const client = new FakeDriveClient(drive, { account, clock, faults, requirements });

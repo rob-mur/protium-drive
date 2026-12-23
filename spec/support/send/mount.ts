@@ -139,6 +139,11 @@ export function makeFolderMounted(path: string): Promise<MountOutcome> {
   return run("mkdir", ["--", path]);
 }
 
+/** The size and free space of the file system at `path`, in bytes, as `df` gives them. */
+export function freeSpaceMounted(path: string): Promise<MountOutcome> {
+  return run("df", ["-B1", "--output=size,avail", "--", path]);
+}
+
 /** Unmounts `mountpoint` lazily, for the cleanup after a scenario; it reports nothing. */
 export function unmount(mountpoint: string): Promise<MountOutcome> {
   return run("fusermount3", ["-u", "-z", mountpoint]);

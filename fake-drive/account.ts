@@ -19,6 +19,11 @@
  * - `authorize()` is what the Drive (drive.ts) runs first on every call, as the SDK's HTTP client
  *   meets a 401: an access token that the control channel expired, or that the account never
  *   issued, gets one refresh. When that fails, the call fails with a `ServerError` of status 401.
+ * - `accountApi.users()` is the module's request for the user record (`/core/v4/users`). It
+ *   authorizes as the Drive does, and answers the account's storage (`DriveState.space`) as
+ *   `UsedSpace` and `MaxSpace`. The account counts each request, and fails the next one with the
+ *   module's `AccountApiError` when the control channel says so. The count and that failure live
+ *   in memory, in the process whose control channel set them.
  *
  * State lives in `DIR/account.json`, so a session that `auth login --fake-drive DIR` saves is one
  * that a later `serve --fake-drive DIR` accepts, also after a restart. A sign-in waits in the
@@ -28,13 +33,14 @@ import { join } from 'node:path';
 
 import { ServerError } from '@protontech/drive-sdk';
 
+import { AccountApiError } from '../vendor/proton-drive-sdk-account/accountApi.ts';
 import type { ApiClient } from '../vendor/proton-drive-sdk-account/apiClient.ts';
 import type { Auth } from '../vendor/proton-drive-sdk-account/auth.ts';
 import { FORK_INITIAL_DELAY_MS, FORK_MAX_POLL_TIME_MS, generateSignInUrl } from '../vendor/proton-drive-sdk-account/authWeb.ts';
 import type { InitAccountOptions } from '../vendor/proton-drive-sdk-account/index.ts';
 import type { SessionCredentials } from '../vendor/proton-drive-sdk-account/sessionCredentials.ts';
 import type { Clock, TimerHandle } from './clock.ts';
-import type { DriveAuthorizer } from './drive.ts';
+import { DEFAULT_SPACE, type DriveAuthorizer, type Space } from './drive.ts';
 import { StateFile } from './state-file.ts';
 
 /** The host of the sign-in URL. `.invalid` never resolves, so the URL cannot reach anything. */
@@ -46,6 +52,10 @@ export const KEY_PASSWORD = 'fake-drive-key-password';
 export type AuthSurface = Pick<Auth, 'isLoggedIn' | 'loadSession' | 'logout' | 'authViaWeb'>;
 /** The part of the account module's `ApiClient` the product's session code meets: the refresh. */
 export type ApiClientSurface = Pick<ApiClient, 'refreshSessionIfPossible'>;
+/** The part of the module's user record (`AccountApi.users`) the account answers: the storage. */
+export type UserRecord = { Code: number; User: { UsedSpace: number; MaxSpace: number } };
+/** The part of the account module's `AccountApi` the product uses: the user record. */
+export type AccountApiSurface = { users(): Promise<UserRecord> };
 /** The module's `InitAccountOptions`, less what only a real connection needs (the API client, crypto and SRP). */
 export type FakeInitAccountOptions = Pick<InitAccountOptions, 'authClientId' | 'credentials'> & Partial<Pick<InitAccountOptions, 'logger' | 'accountUrl'>>;
 
@@ -56,6 +66,8 @@ export type AccountReport = {
     signIns: { started: number; approved: number; pending: number };
     refreshes: RefreshRecord[];
     refuseNextRefresh: boolean;
+    /** The requests for the user record that reached the account, failed ones too. */
+    userRecordRequests: number;
 };
 
 /** `DIR/account.json`. */
@@ -76,17 +88,21 @@ export class FakeAccount implements DriveAuthorizer {
     private credentials?: SessionCredentials;
     private apiClient?: ApiClientSurface;
     private readonly waiting = new Set<() => void>();
+    private userRecordRequests = 0;
+    private failNextUserRecord = false;
 
     private constructor(
         private readonly state: StateFile<AccountState>,
         private readonly clock?: Clock,
+        private readonly space: () => Space = () => DEFAULT_SPACE,
     ) {}
 
     /**
      * Opens the account kept in `dir`, and creates one with no session there if it holds none.
      * With a `clock`, a sign-in link times out on it; without one, a link waits until approved.
+     * `space` gives the account's storage for the user record; without it, `DEFAULT_SPACE`.
      */
-    static open(dir: string, clock?: Clock): FakeAccount {
+    static open(dir: string, clock?: Clock, space?: () => Space): FakeAccount {
         return new FakeAccount(
             new StateFile<AccountState>(join(dir, 'account.json'), () => ({
                 format: 1,
@@ -97,13 +113,14 @@ export class FakeAccount implements DriveAuthorizer {
                 refreshes: [],
             })),
             clock,
+            space,
         );
     }
 
     // --- the product's side: the account module's interface -----------------
 
     /** As the module's `initAccount`: it binds the product's credentials and loads its session. */
-    async initAccount(options: FakeInitAccountOptions): Promise<{ auth: AuthSurface; apiClient: ApiClientSurface }> {
+    async initAccount(options: FakeInitAccountOptions): Promise<{ auth: AuthSurface; apiClient: ApiClientSurface; accountApi: AccountApiSurface }> {
         const { credentials, authClientId } = options;
         let activeRefresh: Promise<boolean> | null = null;
         const apiClient: ApiClientSurface = {
@@ -123,10 +140,11 @@ export class FakeAccount implements DriveAuthorizer {
             logout: () => credentials.signOut(),
             authViaWeb: (onSignInUrl, signal) => this.signIn(authClientId, credentials, onSignInUrl, signal),
         };
+        const accountApi: AccountApiSurface = { users: () => this.users() };
         this.credentials = credentials;
         this.apiClient = apiClient;
         await auth.loadSession();
-        return { auth, apiClient };
+        return { auth, apiClient, accountApi };
     }
 
     /** Resolves when the bound product's access token is good, after one refresh if needed. */
@@ -164,16 +182,34 @@ export class FakeAccount implements DriveAuthorizer {
         });
     }
 
+    /** Fails the next request for the user record. */
+    failNextUserRecordRequest(): void {
+        this.failNextUserRecord = true;
+    }
+
     report(): AccountReport {
         const state = this.state.read();
         return {
             signIns: { ...state.signIns, pending: this.waiting.size },
             refreshes: state.refreshes.map((refresh) => ({ ...refresh })),
             refuseNextRefresh: state.refuseNextRefresh,
+            userRecordRequests: this.userRecordRequests,
         };
     }
 
     // --- internals ------------------------------------------------------------
+
+    /** As the module's `AccountApi.users`, with the account's storage in the record. */
+    private async users(): Promise<UserRecord> {
+        this.userRecordRequests++;
+        await this.authorize();
+        if (this.failNextUserRecord) {
+            this.failNextUserRecord = false;
+            throw new AccountApiError('fake-drive: the user record could not be read', { httpCode: 500 });
+        }
+        const { used, max } = this.space();
+        return { Code: 1000, User: { UsedSpace: used, MaxSpace: max } };
+    }
 
     private accepts(credentials: SessionCredentials): boolean {
         const session = credentials.uid ? this.state.read().sessions[credentials.uid] : undefined;

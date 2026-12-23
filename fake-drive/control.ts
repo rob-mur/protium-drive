@@ -26,6 +26,8 @@
  *   POST /account/approve              -> {approved}: approves the sign-ins that wait
  *   POST /account/expire               -> {expired}: expires the access token of every session
  *   POST /account/refuse-next-refresh  -> {refuseNextRefresh: true}
+ *   POST /account/fail-next-user-record  -> {failNextUserRecord: true}: the next request for the
+ *                   user record fails (account.ts)
  *
  * With the requirements (the Receive arm always has them):
  *
@@ -162,6 +164,10 @@ function accountRoutes(account: FakeAccount | undefined): Record<string, Route> 
         'POST /account/refuse-next-refresh': () => {
             account.refuseNextRefresh();
             return Response.json({ refuseNextRefresh: true });
+        },
+        'POST /account/fail-next-user-record': () => {
+            account.failNextUserRecordRequest();
+            return Response.json({ failNextUserRecord: true });
         },
     };
 }

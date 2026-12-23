@@ -15,7 +15,7 @@ import {
     ValidationError,
 } from '@protontech/drive-sdk';
 
-import { FakeDrive, FakeDriveClient, NoSuchNodeError, SCOPE_ID } from './drive.ts';
+import { DEFAULT_SPACE, FakeDrive, FakeDriveClient, NoSuchNodeError, SCOPE_ID } from './drive.ts';
 import { armoredNodeKey } from './node-keys.ts';
 import { slices } from './state-file.ts';
 
@@ -869,5 +869,14 @@ describe('a save through the SDK', () => {
         const names = namesOnDisk();
         expect(names.has('Docs')).toBe(true);
         expect(names.has('Other')).toBe(true);
+    });
+});
+
+describe("the account's storage", () => {
+    test('is DEFAULT_SPACE until a seed sets `space` in drive.json, then that', () => {
+        expect(drive.space).toEqual(DEFAULT_SPACE);
+        const path = join(dir, 'drive.json');
+        writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, 'utf8')), space: { used: 4096, max: 8192 } }));
+        expect(drive.space).toEqual({ used: 4096, max: 8192 });
     });
 });

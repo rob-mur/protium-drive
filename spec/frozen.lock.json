@@ -538,6 +538,46 @@
       "id": "a-write-through-the-mount-refused-for-full-storage-stays-pending",
       "path": "spec/features/mount.feature",
       "expected_status": "green"
+    },
+    {
+      "id": "the-served-root-answers-the-proton-storage-used-and-available",
+      "path": "spec/features/storage-space.feature",
+      "expected_status": "red",
+      "failing_step": [
+        "^each answer about the served root says (\\d+) GiB used and (\\d+) GiB available$"
+      ]
+    },
+    {
+      "id": "df-on-the-mount-shows-the-proton-storage",
+      "path": "spec/features/storage-space.feature",
+      "expected_status": "red",
+      "failing_step": [
+        "^df shows the mounted folder with a size of (\\d+) GiB, of which (\\d+) GiB is available$"
+      ]
+    },
+    {
+      "id": "the-serve-reads-the-user-record-once-for-many-propfinds",
+      "path": "spec/features/storage-space.feature",
+      "expected_status": "red",
+      "failing_step": [
+        "^each answer about the served root says (\\d+) GiB used and (\\d+) GiB available$"
+      ]
+    },
+    {
+      "id": "the-serve-reads-the-user-record-again-after-10-minutes",
+      "path": "spec/features/storage-space.feature",
+      "expected_status": "red",
+      "failing_step": [
+        "^each answer about the served root says (\\d+) GiB used and (\\d+) GiB available$"
+      ]
+    },
+    {
+      "id": "a-failed-read-of-the-user-record-leaves-the-storage-out",
+      "path": "spec/features/storage-space.feature",
+      "expected_status": "red",
+      "failing_step": [
+        "^the serve warned once that it could not read the Proton storage$"
+      ]
     }
   ]
 }

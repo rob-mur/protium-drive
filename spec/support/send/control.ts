@@ -48,11 +48,13 @@ export interface CallCounts {
   downloads: Record<string, number>;
 }
 
-/** The sign-ins and refreshes the account saw (`AccountReport` in fake-drive/account.ts). */
+/** The sign-ins, refreshes and user-record requests the account saw (`AccountReport` in fake-drive/account.ts). */
 export interface AccountReport {
   signIns: { started: number; approved: number; pending: number };
   refreshes: { used: string; outcome: "rotated" | "refused" }[];
   refuseNextRefresh: boolean;
+  /** Requests for the user record (`/core/v4/users`), failed ones too. */
+  userRecordRequests: number;
 }
 
 export type FaultKind = "rate-limited" | "server-error" | "unreachable" | "integrity" | "name-clash" | "storage-full" | "trash-refused" | "upload-part-way" | "upload-stall" | "upload-slow" | "upload-wait" | "upload-queued";
@@ -173,6 +175,11 @@ export class Control {
 
   refuseNextRefresh(): Promise<{ refuseNextRefresh: true }> {
     return this.json("POST", "account/refuse-next-refresh");
+  }
+
+  /** Fails the next request for the user record. */
+  failNextUserRecord(): Promise<{ failNextUserRecord: true }> {
+    return this.json("POST", "account/fail-next-user-record");
   }
 
   private async json<T>(method: string, route: string, query?: Record<string, string>, body?: unknown): Promise<T> {

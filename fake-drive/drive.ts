@@ -111,7 +111,18 @@ export type DriveState = {
      * file. A call that is absent does not wait.
      */
     callLatencyMs?: Partial<Record<LatentCall, number>>;
+    /**
+     * The account's storage in bytes, as Proton's user record gives it (`UsedSpace`, `MaxSpace`).
+     * Absent: `DEFAULT_SPACE`.
+     */
+    space?: Space;
 };
+
+/** The account's storage in bytes: what it uses and its plan's limit. */
+export type Space = { used: number; max: number };
+
+/** The storage of an account whose `DriveState` gives none: none used of 5 GiB. */
+export const DEFAULT_SPACE: Space = { used: 0, max: 5 * 1024 ** 3 };
 
 /** The calls `DriveState.callLatencyMs` can slow: every SDK method, and an upload's stream. */
 export type LatentCall = Operation | 'uploadFromStream';
@@ -236,6 +247,12 @@ export class FakeDrive {
     get blockFetchMs(): number {
         this.sync();
         return this.state.blockFetchMs ?? 0;
+    }
+
+    /** The account's storage (`DriveState.space`). */
+    get space(): Space {
+        this.sync();
+        return { ...(this.state.space ?? DEFAULT_SPACE) };
     }
 
     /**
