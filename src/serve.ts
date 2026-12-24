@@ -1,5 +1,7 @@
 import type { Logger } from '../vendor/proton-drive-sdk-account';
 
+import type { Clock } from '../fake-drive/clock.ts';
+
 import { EventWatcher } from './drive/events';
 import { Backoff } from './drive/backoff';
 import { ListingCacheFile } from './drive/listing-cache';
@@ -50,8 +52,11 @@ export type ServeOptions = {
     credential?: string;
     /** The file a standalone serve read `credential` from, named in a log line for the user. */
     credentialFile?: string;
-    /** Called once the server listens, with the URL it answers on. */
-    onListening?: (url: URL) => void;
+    /**
+     * Called once the server listens, with the URL it answers on, and the fake drive's clock
+     * under `--fake-drive` (undefined on the real clock).
+     */
+    onListening?: (url: URL, clock?: Clock) => void;
 };
 
 /**
@@ -126,7 +131,7 @@ export async function serveCommand(options: ServeOptions): Promise<number> {
                 logger.info(CREDENTIAL_NOTICE(options.credentialFile));
             }
             logger.info(`Serving Proton Drive ${options.root ? `folder /${options.root}` : 'My files'} at ${server.url.href}`);
-            options.onListening?.(server.url);
+            options.onListening?.(server.url, connection.clock);
             const ended = await Promise.race([waitUntil(signal).then(() => 'signal' as const), refused]);
             if (ended === 'refused') {
                 logger.error(authProblem(connection.credentials)!);

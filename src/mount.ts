@@ -9,6 +9,8 @@ import type { Readable } from 'node:stream';
 
 import type { Logger } from '../vendor/proton-drive-sdk-account';
 
+import type { Clock } from '../fake-drive/clock.ts';
+
 import type { LogLevel } from './logger.ts';
 
 import { prepareMountpoint, type MountpointRefusal } from './mountpoint.ts';
@@ -239,29 +241,31 @@ export function pendingLine(count: number): string {
 export const PENDING_EVERY_MS = 60_000;
 
 /**
- * Every `everyMs`, logs at info how many uploads in `folder` of `cacheDir` are pending: always on the
- * first tick, on each tick while some are, and once when the last one is on the Drive. Returns the stop.
+ * Every `everyMs` of `clock` (the real one when not given), logs at info how many uploads in
+ * `folder` of `cacheDir` are pending: always on the first tick, on each tick while some are, and
+ * once when the last one is on the Drive. Each tick sets the next once its count is logged, so a
+ * move of the fake drive's clock ends after the line. Returns the stop.
  */
-function reportPending(cacheDir: string, folder: string, everyMs: number, logger: Logger): () => void {
+function reportPending(cacheDir: string, folder: string, everyMs: number, logger: Logger, clock?: Clock): () => void {
+    const set: (callback: () => unknown, ms: number) => unknown = clock ? clock.setTimeout.bind(clock) : setTimeout;
+    const clear: (handle: never) => void = clock ? clock.clearTimeout.bind(clock) : clearTimeout;
     let last: number | undefined;
-    let scanning = false;
     let stopped = false;
+    let timer: unknown;
     const tick = async () => {
-        if (scanning) return;
-        scanning = true;
         try {
             const count = await countPendingWrites(cacheDir, folder);
             if (stopped) return;
             if (last === undefined || count > 0 || last > 0) logger.info(pendingLine(count));
             last = count;
         } finally {
-            scanning = false;
+            if (!stopped) timer = set(tick, everyMs);
         }
     };
-    const timer = setInterval(() => void tick(), everyMs);
+    timer = set(tick, everyMs);
     return () => {
         stopped = true;
-        clearInterval(timer);
+        clear(timer as never);
     };
 }
 
@@ -497,8 +501,18 @@ export async function mountCommand(options: MountOptions, deps: MountDeps = moun
     const serveStop = new AbortController();
     let listening!: (url: URL) => void;
     const listens = new Promise<URL>((resolve) => (listening = resolve));
+    // The serve's clock: the fake drive's under --fake-drive, so a scenario moves the pending-uploads timer.
+    let clock: Clock | undefined;
     const credential = randomBytes(32).toString('base64url');
-    const served = deps.serve({ ...serveOptions, credential, signal: serveStop.signal, onListening: listening });
+    const served = deps.serve({
+        ...serveOptions,
+        credential,
+        signal: serveStop.signal,
+        onListening: (url, serveClock) => {
+            clock = serveClock;
+            listening(url);
+        },
+    });
     const first = await Promise.race([listens, served]);
     if (typeof first === 'number') {
         return first;
@@ -521,7 +535,7 @@ export async function mountCommand(options: MountOptions, deps: MountDeps = moun
     const rclone = deps.startRclone(deps.rclone, args, rcloneConfig(first), { RCLONE_WEBDAV_BEARER_TOKEN: credential });
     logger.info(`Mounting ${first.href} at ${realFolder}`);
     const stopWatching = watchMounted(realFolder, before, ids, deps.mountedPollMs ?? MOUNTED_POLL_MS, () => logger.info(`Mounted at ${realFolder}`));
-    const stopReporting = reportPending(cache.cacheDir, folder, deps.pendingEveryMs ?? PENDING_EVERY_MS, logger);
+    const stopReporting = reportPending(cache.cacheDir, folder, deps.pendingEveryMs ?? PENDING_EVERY_MS, logger, clock);
     const aborted = new Promise<'signal'>((resolve) => {
         if (signal?.aborted) resolve('signal');
         signal?.addEventListener('abort', () => resolve('signal'), { once: true });

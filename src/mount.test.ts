@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
+import { FakeClock, type Clock } from '../fake-drive/clock.ts';
 import { createLogger } from './logger.ts';
 import {
     adoptPendingWrites,
@@ -12,6 +13,7 @@ import {
     DEFAULT_CACHE,
     mountCommand,
     mountIdsIn,
+    PENDING_EVERY_MS,
     pendingWrites,
     rcloneArgs,
     rcloneConfig,
@@ -391,10 +393,10 @@ describe('mountIdsIn', () => {
 });
 
 /** A serve that reports it listens and then runs until its signal aborts. */
-function fakeServe(order: string[], listensAt = 'http://127.0.0.1:4242/') {
-    return async (options: ServeOptions & { onListening?: (url: URL) => void }) => {
+function fakeServe(order: string[], listensAt = 'http://127.0.0.1:4242/', clock?: Clock) {
+    return async (options: ServeOptions) => {
         order.push('serve starts');
-        options.onListening?.(new URL(listensAt));
+        options.onListening?.(new URL(listensAt), clock);
         await new Promise<void>((resolve) => options.signal!.addEventListener('abort', () => resolve(), { once: true }));
         order.push('serve stops');
         return 0;
@@ -708,6 +710,54 @@ describe('mountCommand', () => {
         const ticks = logged.length;
         await settle();
         expect(counts()).toHaveLength(ticks);
+    });
+
+    test('logs the pending count every 60 s', async () => {
+        expect(PENDING_EVERY_MS).toBe(60_000);
+        const infos: string[] = [];
+        const logger: Logger = { ...QUIET, info: (message: string) => void infos.push(message) };
+        const clock = new FakeClock(1_000_000);
+        const abort = new AbortController();
+        const running = mountCommand(
+            { ...BASE, logger, cache: { ...CACHE, cacheDir: mkdtempSync(join(tmpdir(), 'pdm-cache-')) }, signal: abort.signal },
+            { serve: fakeServe([], undefined, clock), startRclone: fakeRclone([], []), rclone: 'rclone', prepareMountpoint: READY },
+        );
+        const counts = () => infos.filter((line) => / pending$/.test(line));
+        await new Promise((r) => setTimeout(r, 80));
+        await clock.advance(59_999);
+        expect(counts()).toEqual([]);
+        await clock.advance(1);
+        expect(counts()).toEqual(['0 uploads pending']);
+        expect(clock.pending()).toContain(1_120_000);
+        abort.abort();
+        expect(await running).toBe(0);
+        expect(clock.pending()).not.toContain(1_120_000);
+    });
+
+    test('sets no new count timer when the mount stops while a count is in flight', async () => {
+        const abort = new AbortController();
+        let fired = false;
+        // Stops the mount as the first count starts, so the stop lands while the count reads the cache.
+        class StoppingClock extends FakeClock {
+            override setTimeout(callback: () => unknown, ms: number) {
+                return super.setTimeout(() => {
+                    const counting = callback();
+                    if (!fired) abort.abort();
+                    fired = true;
+                    return counting;
+                }, ms);
+            }
+        }
+        const clock = new StoppingClock(1_000_000);
+        const running = mountCommand(
+            { ...BASE, cache: { ...CACHE, cacheDir: mkdtempSync(join(tmpdir(), 'pdm-cache-')) }, signal: abort.signal },
+            { serve: fakeServe([], undefined, clock), startRclone: fakeRclone([], []), rclone: 'rclone', prepareMountpoint: READY, pendingEveryMs: 20 },
+        );
+        await new Promise((r) => setTimeout(r, 80));
+        await clock.advance(20);
+        expect(fired).toBe(true);
+        expect(await running).toBe(0);
+        expect(clock.pending()).toEqual([]);
     });
 
     test('returns the serve code without starting rclone when the serve ends before it listens', async () => {

@@ -10,6 +10,7 @@ import { LISTING_CACHE_FILE_NAME, ListingCacheFile, type ListingSnapshot } from 
 import { createLogger } from './logger.ts';
 import { saveListings, serveCommand, NOT_SIGNED_IN, LOOPBACK_WARNING, NEEDS_LOGIN, REFUSED_SESSION } from './serve.ts';
 import { SessionFileStore } from './session/store.ts';
+import type { Clock } from '../fake-drive/clock.ts';
 import { CONTROL_LINE, startReceiveArm } from '../fake-drive/receive-arm.ts';
 
 const DIRS: string[] = [];
@@ -390,6 +391,38 @@ describe('serveCommand', () => {
         expect(readFileSync(join(stateDir, 'session.json'), 'utf8')).toContain('refreshRejectedAt');
         // The serve still stopped in order, so it saved its listings and the event they are true up to.
         expect((await new ListingCacheFile(stateDir).read())?.rootUid).toBeString();
+    }, SIGN_IN_TIMEOUT_MS);
+
+    test("under --fake-drive, gives onListening the fake drive's clock, the one the control channel moves", async () => {
+        const stateDir = scratch('state');
+        const driveDir = scratch('drive');
+        await signIn(stateDir, driveDir);
+        const abort = new AbortController();
+        const controlSeen = captureControlUrl();
+        let listening!: (clock: Clock | undefined) => void;
+        const listened = new Promise<Clock | undefined>((resolve) => (listening = resolve));
+        const serving = serveCommand({
+            stateDir,
+            host: '127.0.0.1',
+            port: 0,
+            logger: QUIET,
+            fakeDriveDir: driveDir,
+            signal: abort.signal,
+            onListening: (_url, clock) => listening(clock),
+        });
+        const clock = await listened;
+        const control = await controlSeen;
+
+        expect(clock).toBeDefined();
+        const before = clock!.now();
+        await fetch(new URL('clock/advance', control), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ seconds: 60 }),
+        });
+        abort.abort();
+        expect(await serving).toBe(0);
+        expect(clock!.now() - before).toBe(60_000);
     }, SIGN_IN_TIMEOUT_MS);
 
     test('a failed overwrite refuses the DELETE for 60 s on the Drive clock, then frees it', async () => {
