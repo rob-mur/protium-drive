@@ -1019,6 +1019,13 @@ export class DriveWorld extends World {
     else this.trouble(`no control channel to move the clock on ${seconds} s`);
   }
 
+  /** Moves the clock of the running mount's Receive arm on by `seconds`. */
+  async passOnMount(seconds: number): Promise<void> {
+    const control = (await this.ensureMounted()).control;
+    if (control) await this.attempt(`moving the mount's clock on ${seconds} s`, () => control.advanceClock(seconds));
+    else this.trouble(`no control channel to move the mount's clock on ${seconds} s`);
+  }
+
   /**
    * Empties the folder rclone keeps the mount's files in, as a new machine or a cleared cache has
    * it, so the next mount reads each file from the Drive. The mount must have ended first.

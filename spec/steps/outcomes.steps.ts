@@ -210,10 +210,27 @@ function pendingCounts(output: string): string[] {
   return output.split("\n").flatMap((line) => line.match(/\b\d+ uploads? pending\b/)?.[0] ?? []);
 }
 
+/** How often the mount logs its count of pending uploads: PENDING_EVERY_MS in src/mount.ts. */
+const PENDING_EVERY_S = 60;
+/** How long the mount may take to log a count after its clock moves past the count's time. */
+const COUNT_LOGGED_MS = 30_000;
+
+// The mount counts on its Receive arm's clock, so the step moves that clock on one count interval
+// at a time, instead of waiting for it in real time, until the latest count is the one claimed or
+// `seconds` of real time pass. After each move it waits for the count that move made. It moves the
+// clock only as many intervals as `seconds` spans (2 for 90 s), so a count that lags in real time
+// cannot run the clock on to other timers, such as the 240 s upload stall; after that it only waits.
 Then(/^within (\d+) seconds the mount's latest count of pending uploads is "([^"]*)"$/, async function (this: DriveWorld, seconds: string, count: string) {
   const mount = this.mount;
   claim(mount, () => `the mount was never started.\n${this.whatHappened()}`);
-  await poll(() => pendingCounts(mount.process.output).at(-1) === count, { withinMs: Number(seconds) * 1000 });
+  const logged = () => pendingCounts(mount.process.output);
+  const until = Date.now() + Number(seconds) * 1000;
+  let moves = Math.ceil(Number(seconds) / PENDING_EVERY_S);
+  while (logged().at(-1) !== count && Date.now() < until) {
+    const before = logged().length;
+    if (moves-- > 0) await this.passOnMount(PENDING_EVERY_S);
+    await poll(() => logged().length > before || logged().at(-1) === count, { withinMs: Math.max(0, Math.min(COUNT_LOGGED_MS, until - Date.now())) });
+  }
   const counts = pendingCounts(mount.process.output);
   claim(
     counts.at(-1) === count,
