@@ -26,9 +26,10 @@
     records.prefix = "europe-west1-docker.pkg.dev/ai-ci-pipeline";
     records.namespace = "proton-drive-mount";
 
-    # The FUSE acceptance scenarios mount through /dev/fuse, and only this runner's job pod has it.
-    forge.runners.merge-request.acceptance = "nix-host-2cpu-4gb-fuse";
-    forge.runners.main.acceptance = "nix-host-2cpu-4gb-fuse";
+    # The FUSE acceptance scenarios mount through /dev/fuse, which only a fuse size's job pod has.
+    # 4 CPUs leave room for 8 workers (rob/runner-image#275).
+    forge.runners.merge-request.acceptance = "nix-host-4cpu-8gb-fuse";
+    forge.runners.main.acceptance = "nix-host-4cpu-8gb-fuse";
 
     frozenSuite = {
       command = [ "bun" "spec/node_modules/.bin/cucumber-js" "--config" "spec/cucumber.mjs" ];
