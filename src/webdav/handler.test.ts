@@ -509,13 +509,13 @@ describe('PUT', () => {
         expect(tree.uploads).toEqual([]);
     });
 
-    describe('an upload Proton refuses because the storage is full', () => {
+    describe('an upload Proton refuses', () => {
         /** A handler whose uploads all fail with `error`, and the warnings it logs. */
-        function refusing(error: Error) {
+        function refusing(error: Error, path = '/Photos/beach.jpg') {
             const warnings: string[] = [];
             const tree = { ...treeWithUploads({ Photos: { ...ROOT, uid: 'photos', name: 'Photos' } }), upload: async () => { throw error; } } as unknown as DriveTree;
             const handle = createWebDavHandler({ tree, logger: { ...QUIET, warn: (line: string) => warnings.push(line) } });
-            const send = () => handle(new Request('http://127.0.0.1/Photos/beach.jpg', { method: 'PUT', headers: { 'Content-Length': '12' }, body: 'sand and sea' }));
+            const send = () => handle(new Request(`http://127.0.0.1${path}`, { method: 'PUT', headers: { 'Content-Length': '12' }, body: 'sand and sea' }));
             return { send, warnings };
         }
 
@@ -531,9 +531,38 @@ describe('PUT', () => {
             });
         }
 
-        test('another ValidationError, such as the free-plan file size limit, stays 400', async () => {
+        test('code 200003 is 413, saying the file is larger than the Proton plan allows, with one warning that names the file, the code and the reason', async () => {
             const { send, warnings } = refusing(new ValidationError('File too large for a free plan', 200003));
-            expect((await send()).status).toBe(400);
+            const response = await send();
+            expect(response.status).toBe(413);
+            expect(await response.text()).toContain('larger than the Proton plan allows');
+            expect(warnings).toHaveLength(1);
+            expect(warnings[0]).toContain('PUT /Photos/beach.jpg');
+            expect(warnings[0]).toContain('200003');
+            expect(warnings[0]).toContain('File too large for a free plan');
+        });
+
+        test('another code, such as a full folder, is 400 with Proton\'s message, and one warning that names the file, the code and the reason', async () => {
+            const { send, warnings } = refusing(new ValidationError('Too many children', 200300));
+            const response = await send();
+            expect(response.status).toBe(400);
+            expect(await response.text()).toBe('Too many children\n');
+            expect(warnings).toHaveLength(1);
+            expect(warnings[0]).toContain('PUT /Photos/beach.jpg');
+            expect(warnings[0]).toContain('200300');
+            expect(warnings[0]).toContain('Too many children');
+        });
+
+        test('the warning names the file as the user knows it, with spaces and accents decoded', async () => {
+            const { send, warnings } = refusing(new ValidationError('Too many children', 200300), '/Photos/IMG%200001%20%C3%A9t%C3%A9.jpg');
+            await send();
+            expect(warnings).toHaveLength(1);
+            expect(warnings[0]).toContain('PUT /Photos/IMG 0001 été.jpg');
+        });
+
+        test('a name clash stays 409, and logs no warning', async () => {
+            const { send, warnings } = refusing(new NodeWithSameNameExistsValidationError('Name taken', 2500, undefined, false));
+            expect((await send()).status).toBe(409);
             expect(warnings).toEqual([]);
         });
     });
@@ -860,6 +889,27 @@ describe('MKCOL', () => {
         expect(tree.created).toEqual([]);
     });
 
+    test('MKCOL that Proton refuses as invalid is 400 with Proton\'s message, and one warning that names the folder, the code and the reason', async () => {
+        const warnings: string[] = [];
+        const tree = { ...treeWithFolders({}), createFolder: async () => { throw new ValidationError('Too many children', 200300); } } as unknown as DriveTree;
+        const handle = createWebDavHandler({ tree, logger: { ...QUIET, warn: (line: string) => warnings.push(line) } });
+        const response = await handle(new Request('http://127.0.0.1/Photos/2025', { method: 'MKCOL' }));
+        expect(response.status).toBe(400);
+        expect(await response.text()).toBe('Too many children\n');
+        expect(warnings).toHaveLength(1);
+        expect(warnings[0]).toContain('MKCOL /Photos/2025');
+        expect(warnings[0]).toContain('200300');
+        expect(warnings[0]).toContain('Too many children');
+    });
+
+    test('MKCOL that Proton refuses with the file-size code 200003 stays 400, as only an upload is too large', async () => {
+        const tree = { ...treeWithFolders({}), createFolder: async () => { throw new ValidationError('too big', 200003); } } as unknown as DriveTree;
+        const handle = createWebDavHandler({ tree, logger: QUIET });
+        const response = await handle(new Request('http://127.0.0.1/Photos/Trips', { method: 'MKCOL' }));
+        expect(response.status).toBe(400);
+        expect(await response.text()).toBe('too big\n');
+    });
+
     test('MKCOL under a path that is not a folder is 409', async () => {
         const tree = treeWithFolders({ 'Photos/beach.jpg': fileEntry('beach.jpg', 12) }, ['Photos/beach.jpg']);
         const handle = createWebDavHandler({ tree, logger: QUIET });
@@ -967,6 +1017,18 @@ describe('MOVE', () => {
         const response = await handle(new Request('http://127.0.0.1/beach.jpg', { method: 'MOVE' }));
         expect(response.status).toBe(400);
         expect(await response.text()).toContain('needs a Destination header');
+    });
+
+    test('MOVE that Proton refuses as invalid is 400, and one warning that names the file, the code and the reason', async () => {
+        const warnings: string[] = [];
+        const tree = { ...treeWithMoves({ 'Photos/beach.jpg': fileEntry('beach.jpg', 12) }), move: async () => { throw new ValidationError('Too many children', 200300); } } as unknown as DriveTree;
+        const handle = createWebDavHandler({ tree, logger: { ...QUIET, warn: (line: string) => warnings.push(line) } });
+        const response = await handle(moveRequest('/Photos/beach.jpg', '/Trips/beach.jpg'));
+        expect(response.status).toBe(400);
+        expect(warnings).toHaveLength(1);
+        expect(warnings[0]).toContain('MOVE /Photos/beach.jpg');
+        expect(warnings[0]).toContain('200300');
+        expect(warnings[0]).toContain('Too many children');
     });
 
     test('MOVE to another host is 502', async () => {
@@ -1099,6 +1161,35 @@ describe('error mapping', () => {
         const handle = createWebDavHandler({ tree, logger: QUIET });
         const response = await handle(new Request('http://127.0.0.1/Photos', { method: 'PROPFIND', headers: { Depth: '1' } }));
         expect(response.status).toBe(502);
+    });
+
+    test('a ValidationError on a read is 400, and logs no warning', async () => {
+        const warnings: string[] = [];
+        const tree = treeWithError(new ValidationError('Invalid value', 2001));
+        const handle = createWebDavHandler({ tree, logger: { ...QUIET, warn: (line: string) => warnings.push(line) } });
+        const response = await handle(new Request('http://127.0.0.1/Photos', { method: 'PROPFIND', headers: { Depth: '1' } }));
+        expect(response.status).toBe(400);
+        expect(warnings).toEqual([]);
+    });
+
+    for (const method of ['GET', 'HEAD']) {
+        test(`a ValidationError on ${method} is 400, and logs no warning`, async () => {
+            const warnings: string[] = [];
+            const tree = treeWithError(new ValidationError('Invalid value', 2001));
+            const handle = createWebDavHandler({ tree, logger: { ...QUIET, warn: (line: string) => warnings.push(line) } });
+            const response = await handle(new Request('http://127.0.0.1/Photos/beach.jpg', { method }));
+            expect(response.status).toBe(400);
+            expect(warnings).toEqual([]);
+        });
+    }
+
+    test('a refused write whose ValidationError has no code logs a warning with no code part', async () => {
+        const warnings: string[] = [];
+        const tree = { ...treeWithError(new Error('unused')), createFolder: async () => { throw new ValidationError('Bad name'); } } as unknown as DriveTree;
+        const handle = createWebDavHandler({ tree, logger: { ...QUIET, warn: (line: string) => warnings.push(line) } });
+        const response = await handle(new Request('http://127.0.0.1/Photos', { method: 'MKCOL' }));
+        expect(response.status).toBe(400);
+        expect(warnings).toEqual(['MKCOL /Photos: Proton refused the write: Bad name']);
     });
 
     test('a name clash maps to 409', async () => {

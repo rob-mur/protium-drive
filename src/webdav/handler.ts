@@ -39,6 +39,12 @@ const UNREACHABLE_RETRY_SECONDS = 10;
  */
 const STORAGE_FULL_CODES: ReadonlySet<number> = new Set([200001, 200002, 200100]);
 
+/** The code Proton gives, and the SDK keeps on a `ValidationError`, when a file is larger than the account's plan allows: `MAX_FILE_SIZE_FOR_FREE_USER`. */
+const FILE_TOO_LARGE_FOR_PLAN = 200003;
+
+/** The methods that change the Drive. A `ValidationError` on one of them is a write Proton refused. */
+const WRITE_METHODS: ReadonlySet<string> = new Set(['PUT', 'MKCOL', 'MOVE', 'DELETE']);
+
 export type HandlerOptions = {
     tree: DriveTree;
     logger: Logger;
@@ -69,6 +75,7 @@ export function createWebDavHandler(options: HandlerOptions): WebDavHandler {
         const started = performance.now();
         const url = new URL(request.url);
         let response: Response;
+        let what = `${request.method} ${url.pathname}`;
         try {
             if (request.method === 'OPTIONS') {
                 response = new Response(null, { status: 200, headers: { DAV: '1', Allow: ALLOW, 'MS-Author-Via': 'DAV' } });
@@ -79,11 +86,14 @@ export function createWebDavHandler(options: HandlerOptions): WebDavHandler {
                 } else {
                     // Its node-key unlocks go ahead of those of the requests before it, as a walk's (#159).
                     const read = request.method === 'GET' || request.method === 'HEAD';
-                    response = await servingRequest({ read }, () => route(request, parsePath(url.pathname)));
+                    const segments = parsePath(url.pathname);
+                    // Every segment decoded, so the log names the path as the user knows it: `/Photos/my file.jpg`, not `/Photos/my%20file.jpg`.
+                    what = `${request.method} ${decodeURIComponent(url.pathname)}`;
+                    response = await servingRequest({ read }, () => route(request, segments));
                 }
             }
         } catch (error: unknown) {
-            response = errorResponse(error, authProblem(), tree, logger, `${request.method} ${url.pathname}`);
+            response = errorResponse(error, authProblem(), tree, logger, what, request.method);
         }
         logger.info(
             `${request.method} ${url.pathname} -> ${response.status} (${Math.round(performance.now() - started)} ms)`,
@@ -334,7 +344,7 @@ function modifiedOf(request: Request): Date | undefined {
     return Number.isFinite(seconds) && seconds > 0 ? new Date(seconds * 1000) : undefined;
 }
 
-function errorResponse(error: unknown, authProblem: string | undefined, tree: DriveTree, logger: Logger, what: string): Response {
+function errorResponse(error: unknown, authProblem: string | undefined, tree: DriveTree, logger: Logger, what: string, method: string): Response {
     if (error instanceof DriveError) {
         // A refusal during a pause is not a new rate limit; the call Proton rate-limited was warned about already.
         if (error.status >= 500 && !(error instanceof PauseRefusal)) {
@@ -372,6 +382,14 @@ function errorResponse(error: unknown, authProblem: string | undefined, tree: Dr
         return text(507, `Proton storage is full: ${error.message}`);
     }
     if (error instanceof ValidationError) {
+        // rclone keeps a refused write in its cache and tries it again, so the log is where the user learns why.
+        if (WRITE_METHODS.has(method)) {
+            logger.warn(`${what}: Proton refused the write${error.code === undefined ? '' : ` (code ${error.code})`}: ${error.message}`);
+        }
+        // Only an upload carries a file whose size the plan can refuse.
+        if (method === 'PUT' && error.code === FILE_TOO_LARGE_FOR_PLAN) {
+            return text(413, `The file is larger than the Proton plan allows: ${error.message}`);
+        }
         return text(400, error.message);
     }
     if (error instanceof RateLimitedError) {

@@ -119,6 +119,16 @@ Nothing is lost: the write stays in the cache and counts as a pending upload. rc
 again, at longer and longer intervals, up to every 5 minutes. Once you free space on Proton, the
 next try uploads it.
 
+Proton also refuses some writes for a reason you can fix: a file larger than your plan allows,
+a folder that holds as many items as Proton allows, or a new folder too deep in the tree. An
+upload that Proton refuses for one of these reasons also stays in the cache as a pending upload,
+and rclone tries it again. The mount logs one warning for each refused try, with the path, Proton's code and
+Proton's reason, for example:
+
+```
+warn: PUT /Photos/big.mov: Proton refused the write (code 200003): ...
+```
+
 An upload that moves no bytes for 4 minutes fails with 504, and rclone tries it again. An
 upload that waits behind other uploads fails only when none of them moves for 4 minutes. If
 you run `serve` with your own rclone, give rclone `--timeout 1h`, as `mount` does. Then rclone
