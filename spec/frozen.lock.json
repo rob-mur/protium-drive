@@ -587,26 +587,17 @@
     {
       "id": "an-upload-too-large-for-the-plan-reaches-the-user-as-content-too-large",
       "path": "spec/features/error-mapping.feature",
-      "expected_status": "red",
-      "failing_step": [
-        "^the write fails as content too large, saying the file is larger than the Proton plan allows$"
-      ]
+      "expected_status": "green"
     },
     {
       "id": "an-upload-into-a-full-folder-reaches-the-user-as-a-bad-request",
       "path": "spec/features/error-mapping.feature",
-      "expected_status": "red",
-      "failing_step": [
-        "^the serve logged one warning that names \"([^\"]*)\"$"
-      ]
+      "expected_status": "green"
     },
     {
       "id": "a-new-folder-in-a-full-folder-reaches-the-user-as-a-bad-request",
       "path": "spec/features/error-mapping.feature",
-      "expected_status": "red",
-      "failing_step": [
-        "^the serve logged one warning that names \"([^\"]*)\"$"
-      ]
+      "expected_status": "green"
     }
   ]
 }
