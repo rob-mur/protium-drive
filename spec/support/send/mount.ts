@@ -139,6 +139,11 @@ export function makeFolderMounted(path: string): Promise<MountOutcome> {
   return run("mkdir", ["--", path]);
 }
 
+/** The attributes of the file or folder at `path`, as `stat` reads them. */
+export function statMounted(path: string): Promise<MountOutcome> {
+  return run("stat", ["--", path]);
+}
+
 /** The size and free space of the file system at `path`, in bytes, as `df` gives them. */
 export function freeSpaceMounted(path: string): Promise<MountOutcome> {
   return run("df", ["-B1", "--output=size,avail", "--", path]);

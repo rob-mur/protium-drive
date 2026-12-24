@@ -33,6 +33,7 @@ import {
   readMounted,
   removeMounted,
   removeTreeMounted,
+  statMounted,
   truncateMounted,
   unmount,
   writeMounted,
@@ -838,6 +839,12 @@ export class DriveWorld extends World {
     if (!(await running.waitFor(() => this.watchReadiness(mount, mounted()) && said(), MOUNT_MS))) {
       this.trouble(`nothing was mounted at ${mountpoint}, or the mount did not say where it listens, within ${MOUNT_MS / 1000} s: ${running.describe()}`);
     }
+    // The kernel makes a FUSE mount's root owned by uid 0 until something stats it. In a user
+    // namespace that does not map uid 0, as CI's job runs in, a write in the root, such as
+    // removing a folder there, is then refused with EACCES (#302). A user who opens the folder
+    // stats it, so the suite does too.
+    const statted = await statMounted(mountpoint);
+    if (statted.exitCode !== 0) this.trouble(`the mount point could not be statted after the mount showed (${statted.command}): exited ${statted.exitCode}${statted.timedOut ? ", timed out" : ""}\n${statted.stderr}`.trimEnd());
     mount.url = ownUrl(running, MOUNTING_LINE, this.hidesInfo()) ?? NOWHERE;
     mount.control = Control.fromOutput(running.output);
     await this.setFaults(mount);
