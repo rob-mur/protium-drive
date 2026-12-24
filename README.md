@@ -108,6 +108,10 @@ the Drive. Before you stop the mount, wait for `0 uploads pending`.
 The mount uploads a file 2 seconds after the last program closes it. When a program opens the
 file again before the upload starts, the 2 seconds start again.
 
+`df ~/ProtonDrive` shows your Proton storage: the size is your plan's storage, and the available
+space is what is left of it. The numbers can be up to 10 minutes old, because the serve asks
+Proton for them at most once every 10 minutes. rclone keeps them for `--dir-cache-time` on top.
+
 When your Proton storage is full, Proton refuses each upload. The serve answers 507, and the
 mount logs one warning for each refused try, for example:
 

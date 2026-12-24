@@ -2,6 +2,7 @@ import type { Logger } from '../vendor/proton-drive-sdk-account';
 
 import type { Clock } from '../fake-drive/clock.ts';
 
+import { AccountSpace } from './drive/account-space';
 import { EventWatcher } from './drive/events';
 import { Backoff } from './drive/backoff';
 import { ListingCacheFile } from './drive/listing-cache';
@@ -96,6 +97,12 @@ export async function serveCommand(options: ServeOptions): Promise<number> {
                 setTimeout: connection.clock?.setTimeout.bind(connection.clock),
                 clearTimeout: connection.clock?.clearTimeout.bind(connection.clock),
             });
+            const space = new AccountSpace({
+                userRecord: connection.userRecord,
+                backoff: tree.backoff,
+                logger,
+                now: connection.clock?.now.bind(connection.clock),
+            });
             // Real timers, even under --fake-drive: the fake clock stands still unless a scenario
             // moves it, and a delete must reach the Drive without that.
             const pendingTrash = new PendingTrash({ tree, logger });
@@ -109,6 +116,7 @@ export async function serveCommand(options: ServeOptions): Promise<number> {
                         authProblem: () => authProblem(connection.credentials),
                         guard: new FailedPutGuard(FAILED_PUT_GUARD_MS, connection.clock?.now.bind(connection.clock)),
                         pendingTrash,
+                        space,
                     }),
                     { host, credential: options.credential, logger },
                 ),

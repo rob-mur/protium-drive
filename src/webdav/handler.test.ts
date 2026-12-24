@@ -13,6 +13,7 @@ import {
     type NodeEntity,
 } from '@protontech/drive-sdk';
 
+import { AccountSpace } from '../drive/account-space.ts';
 import { Backoff } from '../drive/backoff.ts';
 import { DriveError } from '../drive/errors.ts';
 import { DriveTree } from '../drive/tree.ts';
@@ -119,6 +120,33 @@ describe('createWebDavHandler', () => {
         const { handle } = handler();
         const response = await handle(new Request('http://127.0.0.1/', { method: 'PROPFIND', headers: { Depth: '0' } }));
         expect(response.status).toBe(207);
+    });
+
+    test('PROPFIND of the root answers the storage as quota properties on the root only; of another folder, none', async () => {
+        const photos: Entry = { ...ROOT, uid: 'photos', name: 'Photos' };
+        const tree = { root: async () => ROOT, list: async () => [photos], stat: async () => photos } as unknown as DriveTree;
+        const handle = createWebDavHandler({ tree, logger: QUIET, space: { current: async () => ({ used: 100, available: 400 }) } });
+        const root = await (await handle(new Request('http://127.0.0.1/', { method: 'PROPFIND', headers: { Depth: '1' } }))).text();
+        expect(root.match(/<D:quota-used-bytes>100<\/D:quota-used-bytes><D:quota-available-bytes>400<\/D:quota-available-bytes>/g)).toHaveLength(1);
+        expect(root.indexOf('quota-used-bytes')).toBeLessThan(root.indexOf('Photos'));
+        const folder = await (await handle(new Request('http://127.0.0.1/Photos/', { method: 'PROPFIND', headers: { Depth: '0' } }))).text();
+        expect(folder).not.toContain('quota');
+    });
+
+    test('PROPFIND of the root answers a storage with 0 used', async () => {
+        const tree = { root: async () => ROOT, list: async () => [] } as unknown as DriveTree;
+        const handle = createWebDavHandler({ tree, logger: QUIET, space: { current: async () => ({ used: 0, available: 400 }) } });
+        const root = await (await handle(new Request('http://127.0.0.1/', { method: 'PROPFIND', headers: { Depth: '0' } }))).text();
+        expect(root).toContain('<D:quota-used-bytes>0</D:quota-used-bytes><D:quota-available-bytes>400</D:quota-available-bytes>');
+    });
+
+    test('PROPFIND of the root answers 207 without the storage when the user record never answers', async () => {
+        const tree = { root: async () => ROOT, list: async () => [] } as unknown as DriveTree;
+        const space = new AccountSpace({ userRecord: () => new Promise(() => {}), backoff: new Backoff(), logger: QUIET, waitMs: 10 });
+        const handle = createWebDavHandler({ tree, logger: QUIET, space });
+        const response = await handle(new Request('http://127.0.0.1/', { method: 'PROPFIND', headers: { Depth: '0' } }));
+        expect(response.status).toBe(207);
+        expect(await response.text()).not.toContain('quota');
     });
 
     test('PROPFIND without a Depth means infinity, and that is refused', async () => {

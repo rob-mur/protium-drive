@@ -11,6 +11,7 @@ import {
 
 import type { Logger } from '../../vendor/proton-drive-sdk-account';
 
+import type { AccountSpace } from '../drive/account-space';
 import type { ByteRange } from '../drive/download';
 import { DriveError, PauseRefusal } from '../drive/errors';
 import type { DriveTree } from '../drive/tree';
@@ -58,6 +59,8 @@ export type HandlerOptions = {
     guard?: FailedPutGuard;
     /** The deletes answered but not yet sent to the Drive; one on real timers when omitted. */
     pendingTrash?: PendingTrash;
+    /** The account's storage, which a PROPFIND of the served root answers; none when omitted. */
+    space?: Pick<AccountSpace, 'current'>;
 };
 
 export type WebDavHandler = (request: Request) => Promise<Response>;
@@ -129,10 +132,12 @@ export function createWebDavHandler(options: HandlerOptions): WebDavHandler {
         const entry = segments.length === 0 ? await tree.root() : await requireEntry(segments);
         const listed = depth === '1' && entry.kind === 'folder' ? await tree.list(entry) : [];
         const children = listed.filter((child) => !pendingTrash.hides([...segments, child.name]));
+        // Only the served root carries the storage, as rclone asks the root for it.
+        const space = segments.length === 0 ? await options.space?.current() : undefined;
         const turn = children.length > LARGE_LISTING ? largeListingTurn(entry.uid) : undefined;
         // A client that leaves before its body is read may never pull or cancel it.
         if (turn) request.signal.addEventListener('abort', turn.end, { once: true });
-        return new Response(multistatusStream(segments, entry, children, { before: turn?.start, onEnd: turn?.end }), {
+        return new Response(multistatusStream(segments, entry, children, { before: turn?.start, onEnd: turn?.end }, space), {
             status: 207,
             headers: { 'Content-Type': 'application/xml; charset=utf-8' },
         });

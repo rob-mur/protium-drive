@@ -1,3 +1,4 @@
+import type { Space } from '../drive/account-space';
 import type { Entry } from '../drive/entry';
 
 import { toHref } from './paths';
@@ -38,8 +39,11 @@ export function etagFor(entry: Entry): string {
     return `W/"${entry.uid}-${entry.modified.getTime()}"`;
 }
 
-/** One `<D:response>` with the live properties rclone and other clients read. */
-function propResponse(segments: string[], entry: Entry): string {
+/**
+ * One `<D:response>` with the live properties rclone and other clients read, and with the
+ * account's storage as the RFC 4331 quota properties when `space` is given.
+ */
+function propResponse(segments: string[], entry: Entry, space?: Space): string {
     const props = [
         `<D:displayname>${escapeXml(entry.name)}</D:displayname>`,
         `<D:getlastmodified>${entry.modified.toUTCString()}</D:getlastmodified>`,
@@ -53,6 +57,12 @@ function propResponse(segments: string[], entry: Entry): string {
             '<D:resourcetype/>',
             `<D:getcontentlength>${entry.size}</D:getcontentlength>`,
             `<D:getcontenttype>${escapeXml(entry.mediaType ?? 'application/octet-stream')}</D:getcontenttype>`,
+        );
+    }
+    if (space) {
+        props.push(
+            `<D:quota-used-bytes>${space.used}</D:quota-used-bytes>`,
+            `<D:quota-available-bytes>${space.available}</D:quota-available-bytes>`,
         );
     }
     return [
@@ -76,12 +86,14 @@ const encoder = new TextEncoder();
  * ENTRIES_PER_CHUNK of them at a time as the reader asks, so a large folder's
  * XML never sits in memory whole (#183). `onEnd` runs once, when the body is
  * read to its end or is cancelled. `before` runs ahead of the first chunk.
+ * `targetSpace`, when given, goes on the target's response only.
  */
 export function multistatusStream(
     segments: string[],
     target: Entry,
     children: readonly Entry[],
     hooks: { before?: () => Promise<void>; onEnd?: () => void } = {},
+    targetSpace?: Space,
 ): ReadableStream<Uint8Array> {
     let next = -1;
     let ended = false;
@@ -99,7 +111,7 @@ export function multistatusStream(
                     next = 0;
                     controller.enqueue(
                         encoder.encode(
-                            `<?xml version="1.0" encoding="utf-8"?>\n<D:multistatus xmlns:D="DAV:">${propResponse(segments, target)}`,
+                            `<?xml version="1.0" encoding="utf-8"?>\n<D:multistatus xmlns:D="DAV:">${propResponse(segments, target, targetSpace)}`,
                         ),
                     );
                     return;
