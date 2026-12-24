@@ -73,19 +73,28 @@ export function toEntry(node: NodeEntity): Entry | Skipped {
         return { skipped: `type ${node.type} is not served` };
     }
     const revision = node.activeRevision;
-    if (revision?.claimedSize === undefined) {
+    // The uploader's client claims the size and modification time; the listing file holds only
+    // byte counts and dates that toISOString writes with four year digits.
+    const size = revision?.claimedSize;
+    if (revision === undefined || !(Number.isSafeInteger(size) && size! >= 0)) {
         return { skipped: 'no clear-text size' };
     }
     return {
         ...base,
         kind: 'file',
-        size: revision.claimedSize,
-        modified: revision.claimedModificationTime ?? node.modificationTime,
+        size: size!,
+        modified: fourDigitYear(revision.claimedModificationTime) ?? node.modificationTime,
         mediaType: node.mediaType === undefined ? undefined : cleanMediaType(node.mediaType),
         sha1: revision.claimedDigests?.sha1,
         revisionUid: revision.uid,
         armoredNodeKey: node.encryptedCrypto?.armoredKey,
     };
+}
+
+/** The date, when its year is 0 to 9999; else `undefined`. */
+function fourDigitYear(date: Date | undefined): Date | undefined {
+    const year = date?.getUTCFullYear();
+    return year !== undefined && year >= 0 && year <= 9999 ? date : undefined;
 }
 
 // RFC 9110 section 8.3.1: type "/" subtype *( OWS ";" OWS [ name "=" ( token / quoted-string ) ] ),

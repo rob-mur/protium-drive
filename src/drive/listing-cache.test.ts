@@ -66,6 +66,74 @@ describe('ListingCacheFile', () => {
         expect(read?.listings.get('photos')?.[0]).not.toHaveProperty('armoredNodeKey');
     });
 
+    test('the file leaves out a parent and scope that repeat the folder key and the snapshot scope, and reads them back', async () => {
+        const dir = stateDir();
+        const moved: Entry = { ...photo, uid: 'photo-2', parentUid: 'elsewhere', treeEventScopeId: 'volume-2' };
+        const cache = new ListingCacheFile(dir);
+        await cache.write({ ...snapshot, listings: new Map([['photos', [photo, moved]]]) });
+        const raw = JSON.parse(await Bun.file(path.join(dir, LISTING_CACHE_FILE_NAME)).text());
+        expect(raw.listings.photos[0]).not.toHaveProperty('parentUid');
+        expect(raw.listings.photos[0]).not.toHaveProperty('treeEventScopeId');
+        expect(raw.listings.photos[1]).toMatchObject({ parentUid: 'elsewhere', treeEventScopeId: 'volume-2' });
+        const read = (await cache.read())?.listings.get('photos');
+        expect(read?.map(({ parentUid, treeEventScopeId }) => ({ parentUid, treeEventScopeId }))).toEqual([
+            { parentUid: 'photos', treeEventScopeId: 'volume-1' },
+            { parentUid: 'elsewhere', treeEventScopeId: 'volume-2' },
+        ]);
+    });
+
+    test('a write of a large tree holds its extra memory to a bounded amount', async () => {
+        const dir = stateDir();
+        const listings = new Map<string, Entry[]>();
+        for (let folder = 0; folder < 1_000; folder++) {
+            const folderUid = `volume-1~folder-${folder}-${'f'.repeat(60)}`;
+            const entries = Array.from({ length: 200 }, (_, i) => ({
+                ...photo,
+                uid: `volume-1~photo-${folder}-${i}-${'n'.repeat(80)}`,
+                name: `IMG_${folder}_${i}.jpg`,
+                revisionUid: `volume-1~rev-${folder}-${i}-${'r'.repeat(80)}`,
+                parentUid: folderUid,
+            }));
+            // Through JSON, as the tree's entries come: a string built by a template is first stored in
+            // parts, and the write's first read of it would join them, which is the test's memory, not the write's.
+            const parsed = JSON.parse(JSON.stringify(entries)) as Entry[];
+            listings.set(
+                JSON.parse(JSON.stringify(folderUid)) as string,
+                parsed.map((entry) => ({ ...entry, modified: photo.modified, created: photo.created })),
+            );
+        }
+        Bun.gc(true);
+        const before = process.memoryUsage().rss;
+        let peak = before;
+        const sampler = setInterval(() => {
+            peak = Math.max(peak, process.memoryUsage().rss);
+        }, 5);
+        const bytes = await new ListingCacheFile(dir).write({ ...snapshot, listings });
+        clearInterval(sampler);
+        // A write that built a string and an object per entry grew by about 60 MB here; this one grows by about 12 MB.
+        expect(bytes).toBeGreaterThan(64 * 2 ** 20);
+        expect(peak - before).toBeLessThan(32 * 2 ** 20);
+    }, 30_000);
+
+    test('the file is the JSON that JSON.stringify writes, for names with quotes, control characters and emoji', async () => {
+        const dir = stateDir();
+        const odd: Entry = {
+            ...photo,
+            name: 'a "b" \\ c\n\t\u0000\u001f é € \u2028 😀 \ud800 end',
+            size: 2 ** 53 - 1,
+            modified: new Date(Date.UTC(9999, 11, 31, 23, 59, 59, 999)),
+            created: new Date(Date.UTC(5, 0, 1, 2, 3, 4, 5)),
+        };
+        const cache = new ListingCacheFile(dir);
+        const accented: Entry = { ...photo, uid: 'accented', name: 'Été € 中.jpg' };
+        await cache.write({ ...snapshot, listings: new Map([['ph"otos', [odd, accented]]]) });
+        const raw = await Bun.file(path.join(dir, LISTING_CACHE_FILE_NAME)).text();
+        expect(raw).toBe(JSON.stringify(JSON.parse(raw)));
+        const [read, readAccented] = (await cache.read())?.listings.get('ph"otos') ?? [];
+        expect(read).toMatchObject({ name: odd.name, size: odd.size, modified: odd.modified, created: odd.created });
+        expect(readAccented?.name).toBe(accented.name);
+    });
+
     test('a write gives the bytes it wrote, which are the size of the file', async () => {
         const dir = stateDir();
         const bytes = await new ListingCacheFile(dir).write(snapshot);
@@ -74,7 +142,7 @@ describe('ListingCacheFile', () => {
 
     test('a write of many listings lets the event loop run while it writes', async () => {
         const dir = stateDir();
-        const entries: Entry[] = Array.from({ length: 40_000 }, (_, i) => ({ ...photo, uid: `photo-${i}`, name: `IMG_${i}.jpg` }));
+        const entries: Entry[] = Array.from({ length: 50_000 }, (_, i) => ({ ...photo, uid: `photo-${i}`, name: `IMG_${i}.jpg` }));
         const big: ListingSnapshot = { ...snapshot, listings: new Map([['photos', entries]]) };
         let turns = 0;
         let writing = true;
@@ -88,7 +156,7 @@ describe('ListingCacheFile', () => {
         // One turn at least for each MiB written, so no request waits for the whole file.
         expect(bytes).toBeGreaterThan(8 * 2 ** 20);
         expect(turns).toBeGreaterThanOrEqual(Math.floor(bytes / 2 ** 20));
-        expect((await new ListingCacheFile(dir).read())?.listings.get('photos')).toHaveLength(40_000);
+        expect((await new ListingCacheFile(dir).read())?.listings.get('photos')).toHaveLength(50_000);
     });
 
     test('the file is listing-cache.json with mode 0600, in a 0700 state dir', async () => {
@@ -153,7 +221,7 @@ describe('ListingCacheFile', () => {
             { ...good, modified: undefined },
             { ...good, modified: 'not a date' },
             { ...good, created: 'not a date' },
-            { ...good, treeEventScopeId: undefined },
+            { ...good, treeEventScopeId: 7 },
             { ...good, parentUid: 7 },
             'photo',
         ];
@@ -181,6 +249,15 @@ describe('ListingCacheFile', () => {
         writeFileSync(path.join(dir, 'session.json'), '{}');
         await cache.remove();
         expect(readdirSync(dir)).toEqual(['session.json']);
+    });
+
+    test('a write deletes the temporary files saves that died midway left', async () => {
+        const dir = stateDir();
+        const cache = new ListingCacheFile(dir);
+        await cache.write(snapshot);
+        writeFileSync(path.join(dir, `${LISTING_CACHE_FILE_NAME}.123.tmp`), '{}');
+        await cache.write(snapshot);
+        expect(readdirSync(dir).sort()).toEqual([LISTING_CACHE_FILE_NAME]);
     });
 
     test('remove on a missing state dir is fine', async () => {

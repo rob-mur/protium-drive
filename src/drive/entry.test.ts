@@ -60,6 +60,22 @@ describe('toEntry', () => {
         expect(isSkipped(entry)).toBeTrue();
     });
 
+    test('a file whose claimed size is not a byte count is skipped', () => {
+        for (const claimedSize of [-1, 1.5, 2 ** 53, Number.NaN]) {
+            const entry = toEntry(node({ type: NodeType.File, activeRevision: { uid: 'r', claimedSize } }) as NodeEntity);
+            expect(isSkipped(entry)).toBeTrue();
+        }
+    });
+
+    test('a claimed modification time outside years 0 to 9999 gives way to the Drive\'s own', () => {
+        for (const claimed of [new Date(Date.UTC(10_000, 0, 1)), new Date(Date.UTC(-1, 0, 1))]) {
+            const entry = toEntry(
+                node({ type: NodeType.File, activeRevision: { uid: 'r', claimedSize: 1, claimedModificationTime: claimed } }) as NodeEntity,
+            );
+            expect(entry).toMatchObject({ modified: new Date('2026-02-01T00:00:00Z') });
+        }
+    });
+
     test('a trashed node, an undecryptable name and an unknown type are skipped', () => {
         expect(isSkipped(toEntry(node({ trashTime: new Date() })))).toBeTrue();
         expect(isSkipped(toEntry(node({ name: { ok: false, value: undefined, error: new Error('x') } }) as NodeEntity))).toBeTrue();
