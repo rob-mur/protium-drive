@@ -464,10 +464,7 @@
     {
       "id": "a-folder-deleted-through-the-mount-goes-to-the-drive-trash-as-one-folder",
       "path": "spec/features/file-operations.feature",
-      "expected_status": "red",
-      "failing_step": [
-        "^within (\\d+) seconds the Drive's trash holds only \"([^\"]*)\", which is no longer in its folder$"
-      ]
+      "expected_status": "green"
     },
     {
       "id": "a-file-renamed-through-the-mount-keeps-its-node",
