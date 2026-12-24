@@ -32,6 +32,11 @@
         "fileFilters": ["vendor/**"],
         "executionMode": "update"
       }
+    },
+    {
+      "description": "Hold cd-pipeline v1.69.6. It shipped the breaking ci:deploy fold as a patch (MAC-2651). Take v2.0.0 instead, after forge-setup has run on this repo.",
+      "matchDepNames": ["cd-pipeline"],
+      "allowedVersions": "!/^v1\\.69\\.6$/"
     }
   ]
 }
