@@ -141,6 +141,13 @@ Then(/^the last listing shows (\d+) files, and the Drive loaded (\d+) nodes in a
   loadedPhotos(this, Number(loads));
 });
 
+Then(/^the Drive loaded the nodes of "([^"]*)" and "([^"]*)" once each in all$/, function (this: DriveWorld, first: string, second: string) {
+  for (const path of [first, second]) {
+    const loads = inAll(this, "nodeLoads", uidOf(this, path));
+    claim(loads === 1, () => `the Drive loaded the node of "${path}" ${loads} times in all, not once.\n${this.whatHappened()}`);
+  }
+});
+
 /** The file a serve saves its listings to, in its state folder. */
 const LISTINGS_FILE = "listing-cache.json";
 /** How long the Then waits for a save's line to match the saved file. */

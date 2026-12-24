@@ -29,6 +29,19 @@ Feature: Listing a large folder loads each node once
     And the user lists "Photos/2024" again
     Then the last listing shows 5000 files, and the Drive loaded 5000 nodes in all
 
+  @id:a-restarted-serve-lists-names-with-accents-and-emoji-without-loading-their-nodes
+  Scenario: A restarted serve lists names with accents and an emoji it listed before without loading their nodes
+    Given a Drive whose My files holds the file "Photos/Été 🌞.jpg" containing "sun"
+    And the Drive's My files holds the file "Photos/plain.jpg" containing "plain"
+    When the user lists "Photos"
+    And the serve restarts
+    And the user lists "Photos" again
+    Then the listing shows exactly:
+      | name       | kind | size |
+      | Été 🌞.jpg | file | 3    |
+      | plain.jpg  | file | 5    |
+    And the Drive loaded the nodes of "Photos/Été 🌞.jpg" and "Photos/plain.jpg" once each in all
+
   @id:writing-into-a-listed-folder-lists-it-no-more
   Scenario: Writing photos into a large folder the serve has listed lists the folder no more
     Given a Drive whose My files holds 5000 photos "Photos/2024/IMG_0001.jpg" to "Photos/2024/IMG_5000.jpg"

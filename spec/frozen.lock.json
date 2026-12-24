@@ -187,6 +187,14 @@
       "expected_status": "green"
     },
     {
+      "id": "a-restarted-serve-lists-names-with-accents-and-emoji-without-loading-their-nodes",
+      "path": "spec/features/listing-performance.feature",
+      "expected_status": "red",
+      "failing_step": [
+        "^the Drive loaded the nodes of \"([^\"]*)\" and \"([^\"]*)\" once each in all$"
+      ]
+    },
+    {
       "id": "a-file-added-elsewhere-shows-in-the-mount-after-the-dir-cache-time",
       "path": "spec/features/mount-settings.feature",
       "expected_status": "green"
