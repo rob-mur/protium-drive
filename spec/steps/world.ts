@@ -632,8 +632,7 @@ export class DriveWorld extends World {
     );
     if (!uploading) this.trouble(`the upload of ${path} did not start in ${START_MS / 1000} s`);
     await this.pass(seconds);
-    const unended: Outcome = { command: `writing ${path}`, exitCode: -1, stdout: new Uint8Array(), stderr: `the write did not end ${SETTLE_MS / 1000} s after the clock moved`, exchanges: [], timedOut: true };
-    const outcome = await Promise.race([writing, new Promise<Outcome>((resolve) => setTimeout(() => resolve(unended), SETTLE_MS))]);
+    const outcome = await settled(path, writing);
     this.actions.push({ kind: "write", path, outcome, callsBefore, callsAfter: await this.calls(serving) });
   }
 
@@ -662,11 +661,7 @@ export class DriveWorld extends World {
     const { writing: waiting } = await start(waitingPath, waitingText, "getFileUploader", "ask for an uploader");
     const { writing } = await start(path, text, "uploadFromStream", "start");
     await this.pass(seconds);
-    const ending = (target: string, write: Promise<Outcome>) => {
-      const unended: Outcome = { command: `writing ${target}`, exitCode: -1, stdout: new Uint8Array(), stderr: `the write did not end ${SETTLE_MS / 1000} s after the clock moved`, exchanges: [], timedOut: true };
-      return Promise.race([write, new Promise<Outcome>((resolve) => setTimeout(() => resolve(unended), SETTLE_MS))]);
-    };
-    const [waitingOutcome, outcome] = await Promise.all([ending(waitingPath, waiting), ending(path, writing)]);
+    const [waitingOutcome, outcome] = await Promise.all([settled(waitingPath, waiting), settled(path, writing)]);
     const callsAfter = await this.calls(serving);
     this.actions.push({ kind: "write", path: waitingPath, outcome: waitingOutcome, callsBefore, callsAfter });
     this.actions.push({ kind: "write", path, outcome, callsBefore, callsAfter });
@@ -689,8 +684,7 @@ export class DriveWorld extends World {
     );
     if (!waiting) this.trouble(`the upload of ${path} did not ask for an uploader in ${START_MS / 1000} s`);
     await this.pass(seconds);
-    const unended: Outcome = { command: `writing ${path}`, exitCode: -1, stdout: new Uint8Array(), stderr: `the write did not end ${SETTLE_MS / 1000} s after the clock moved`, exchanges: [], timedOut: true };
-    const outcome = await Promise.race([writing, new Promise<Outcome>((resolve) => setTimeout(() => resolve(unended), SETTLE_MS))]);
+    const outcome = await settled(path, writing);
     this.actions.push({ kind: "write", path, outcome, callsBefore, callsAfter: await this.calls(serving) });
   }
 
@@ -1178,6 +1172,17 @@ setWorldConstructor(DriveWorld);
 After(async function (this: DriveWorld) {
   await this.cleanUp();
 });
+
+/**
+ * Gives the write of `path` SETTLE_MS to end, else records it as one that did not end. Clears the
+ * timer once the race settles, so a write that ends in time holds no process open after cucumber.
+ */
+function settled(path: string, writing: Promise<Outcome>): Promise<Outcome> {
+  const unended: Outcome = { command: `writing ${path}`, exitCode: -1, stdout: new Uint8Array(), stderr: `the write did not end ${SETTLE_MS / 1000} s after the clock moved`, exchanges: [], timedOut: true };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<Outcome>((resolve) => (timer = setTimeout(() => resolve(unended), SETTLE_MS)));
+  return Promise.race([writing, late]).finally(() => clearTimeout(timer));
+}
 
 /** Runs `fn`, and gives undefined rather than its error. */
 async function quietly<T>(fn: () => Promise<T>): Promise<T | undefined> {
