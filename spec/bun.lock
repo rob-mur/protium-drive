@@ -5,7 +5,7 @@
     "": {
       "name": "protium-drive-spec",
       "dependencies": {
-        "@cd-pipeline/support": "^2.0.0",
+        "@cd-pipeline/support": "^3.0.0",
       },
       "devDependencies": {
         "@cucumber/cucumber": "13.3.0",
@@ -19,7 +19,7 @@
 
     "@babel/helper-validator-identifier": ["@babel/helper-validator-identifier@7.29.7", "", {}, "sha512-qehxGkRj55h/ff8EMaJ+cYhyaKlHIxqYDn682wQD7RNp9UujOQsHog2uS0r2vzr4pW+sXf90NeeayjcNaX3fFg=="],
 
-    "@cd-pipeline/support": ["@cd-pipeline/support@2.0.2", "https://europe-west1-npm.pkg.dev/ai-ci-pipeline/cd-pipeline-npm/@cd-pipeline/support/-/@cd-pipeline/support-2.0.2.tgz", { "dependencies": { "execa": "^10.2.1", "get-port": "^7.2.0", "p-wait-for": "^7.0.0" } }, "sha512-fukU7K3s1ypd8xqfu0Qg1MUke5Hk3rwz7esTGnXgKQnr6fzIBnX5w18Hi0HXeRmTdbHOOQPjA/zY7ESZVFEWeg=="],
+    "@cd-pipeline/support": ["@cd-pipeline/support@3.4.1", "https://europe-west1-npm.pkg.dev/ai-ci-pipeline/cd-pipeline-npm/@cd-pipeline/support/-/@cd-pipeline/support-3.4.1.tgz", { "dependencies": { "execa": "^10.2.1", "get-port": "^7.2.0", "p-wait-for": "^7.0.0" } }, "sha512-9AyG9m9gVyaSQvIr/yhYLfiVMbh33/M4BhFR5pfdEJfJBuAsCqhKeAS3IVE47vsnLx4VXLf/EvN7uleLpAbNIw=="],
 
     "@colors/colors": ["@colors/colors@1.5.0", "", {}, "sha512-ooWCrlZP11i8GImSjTHYHLkvFDP48nS4+204nGb1RiX/WXYHmJA2III9/e2DWVabCESdW7hBAEzHRqUn9OUVvQ=="],
 

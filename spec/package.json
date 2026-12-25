@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@cd-pipeline/support": "^2.0.0"
+    "@cd-pipeline/support": "^3.0.0"
   },
   "devDependencies": {
     "@cucumber/cucumber": "13.3.0",
