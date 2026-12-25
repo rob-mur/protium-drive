@@ -7,7 +7,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   cd-pipeline:
-    uses: rob/continuous-delivery/.cd/workflows/gates.yml@2469482ef1f4cfe90c1b453051bdda8d0e7f1215
+    uses: rob/continuous-delivery/.cd/workflows/gates.yml@1e78007106aa5feaf2eec3e4f4ea5d64f1f095f8
     with:
       gate-reviewer: cd-pipeline
       runs-on: nix-host-2cpu-4gb
