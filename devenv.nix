@@ -32,6 +32,11 @@
     forge.runners.main.acceptance = "nix-host-4cpu-8gb-fuse";
 
     frozenSuite = {
+      # The scenarios mostly wait, so a wider pool shortens the suite. The width is the widest
+      # one the load probe on rob/protium-drive#327 found green on the acceptance runner, for
+      # both runs that use it: the plain suite, and the run with coverage that ci:acceptance
+      # does on a merge request that changes production code. Coverage at 8 was not green.
+      workers = 6;
       command = [ "bun" "spec/node_modules/.bin/cucumber-js" "--config" "spec/cucumber.mjs" ];
       install = "cd spec && bun install --frozen-lockfile";
       sourceMember = {
