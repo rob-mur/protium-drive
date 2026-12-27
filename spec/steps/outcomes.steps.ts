@@ -53,6 +53,12 @@ Then(/^the write to "([^"]*)" fails as a gateway timeout, and the write to "([^"
   claim(succeeded.outcome.exitCode === 0, () => `the write of "${path}" failed:\n${describe(succeeded.outcome)}\n${this.whatHappened()}`);
 });
 
+Then(/^the write has not ended (\d+) seconds after the clock moved$/, function (this: DriveWorld, seconds: string) {
+  const write = last(this, "write");
+  claim(write.outcome.exitCode === -1 && write.outcome.timedOut, () => `the write of "${write.path}" ended:\n${describe(write.outcome)}\n${this.whatHappened()}`);
+  says(write, `did not end ${seconds} s after the clock moved`);
+});
+
 Then(/^the write fails as a conflict$/, function (this: DriveWorld) {
   refusedWith(this, last(this, "write"), "PUT", 409);
 });

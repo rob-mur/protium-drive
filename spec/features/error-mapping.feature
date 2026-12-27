@@ -53,6 +53,13 @@ Feature: Drive failures reach the client as HTTP statuses
     When the user writes "sand dunes" to "Photos/dunes.jpg", then "sand and sea" to "Photos/beach.jpg", while 10 minutes pass
     Then the write to "Photos/beach.jpg" fails as a gateway timeout, and the write to "Photos/dunes.jpg" succeeds
 
+  @id:an-upload-that-stops-moving-bytes-is-not-aborted-before-the-stall-time
+  Scenario: An upload that stops moving bytes is not aborted before 4 minutes pass
+    Given a Drive whose My files holds the folder "Photos"
+    And the next upload into "Photos" stops moving bytes
+    When the user writes "sand and sea" to "Photos/beach.jpg" while 3 minutes pass
+    Then the write has not ended 10 seconds after the clock moved
+
   @id:a-slow-upload-that-still-moves-bytes-is-not-aborted
   Scenario: A slow upload that still moves bytes is not aborted
     Given a Drive whose My files holds the folder "Photos"

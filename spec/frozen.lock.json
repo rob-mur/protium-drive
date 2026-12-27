@@ -52,6 +52,14 @@
       "expected_status": "green"
     },
     {
+      "id": "an-upload-that-stops-moving-bytes-is-not-aborted-before-the-stall-time",
+      "path": "spec/features/error-mapping.feature",
+      "expected_status": "red",
+      "failing_step": [
+        "^the write has not ended (\\d+) seconds after the clock moved$"
+      ]
+    },
+    {
       "id": "a-slow-upload-that-still-moves-bytes-is-not-aborted",
       "path": "spec/features/error-mapping.feature",
       "expected_status": "green"
