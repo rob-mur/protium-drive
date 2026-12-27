@@ -7,7 +7,7 @@ concurrency:
   cancel-in-progress: ${{ github.event.action != 'reopened' }}
 jobs:
   cd-pipeline:
-    uses: rob/continuous-delivery/.cd/workflows/merge-request.yml@cce7ef39bad14fb44030c95fbcf638d6eb2d99c6
+    uses: rob/continuous-delivery/.cd/workflows/merge-request.yml@79c6d06ec4faab90c1494dc463476d341abcfc28
     with:
       acceptance-budget: "600"
       acceptance-runs-on: nix-host-4cpu-8gb-fuse
