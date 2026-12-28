@@ -1,6 +1,6 @@
 self-hosted-runner:
   labels:
-    - nix-host-2cpu-4gb
+    - nix-host-1cpu-2gb
 paths:
   .forgejo/workflows/**/*.yml:
     ignore:
