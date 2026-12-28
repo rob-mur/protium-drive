@@ -813,6 +813,26 @@ describe('DELETE', () => {
         expect(warnings.join('\n')).toContain('refused for a while');
     });
 
+    test('PUTs on an existing file during a rate limit warn once, and DELETE after them is still 423', async () => {
+        const { tree, pendingTrash } = withPendingTrash(treeWithTrashes({ 'Photos/beach.jpg': fileEntry('beach.jpg', 12) }));
+        tree.upload = () => tree.backoff.run(async () => {
+            throw new RateLimitedError('slow down');
+        });
+        const guard = new FailedPutGuard(60_000, () => 0);
+        const warnings: string[] = [];
+        const handle = createWebDavHandler({ tree, logger: { ...QUIET, warn: (line: string) => warnings.push(line) }, guard, pendingTrash });
+        for (let i = 0; i < 3; i++) {
+            const response = await handle(
+                new Request('http://127.0.0.1/Photos/beach.jpg', { method: 'PUT', headers: { 'Content-Length': '12' }, body: 'sand and snow' }),
+            );
+            expect(response.status).toBe(503);
+        }
+        expect(warnings).toEqual(['PUT /Photos/beach.jpg: Proton rate limit: slow down']);
+        const response = await handle(new Request('http://127.0.0.1/Photos/beach.jpg', { method: 'DELETE' }));
+        expect(response.status).toBe(423);
+        expect(tree.trashed).toEqual([]);
+    });
+
     test('DELETE after the guard window passes trashes the file', async () => {
         const { tree, pendingTrash } = withPendingTrash(treeWithTrashes({ 'Photos/beach.jpg': fileEntry('beach.jpg', 12) }));
         tree.upload = async () => {

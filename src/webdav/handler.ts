@@ -212,7 +212,11 @@ export function createWebDavHandler(options: HandlerOptions): WebDavHandler {
                 // The old revision is still on Proton, and the client (rclone) will
                 // DELETE the very same path to undo its failed PUT. Refuse that.
                 guard.protect(path);
-                logger.warn(`PUT /${path} failed on an existing file; DELETE of it is refused for a while`);
+                // A rate limit has its own warning, and rclone's retries during the pause that follows
+                // would repeat this line on each try, so for a rate limit it is not a warning (#312).
+                const line = `PUT /${path} failed on an existing file; DELETE of it is refused for a while`;
+                if (error instanceof PauseRefusal || error instanceof RateLimitedError) logger.debug(line);
+                else logger.warn(line);
             }
             throw error;
         }
