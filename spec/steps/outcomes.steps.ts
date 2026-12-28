@@ -255,6 +255,18 @@ Then(/^the Drive was asked for no uploader of "([^"]*)" during the pause$/, func
   claim(paused.refusals >= 2, () => `the serve refused the upload of "${path}" ${paused.refusals} time(s) in the pause, so the mount never tried it again in it.\n${this.whatHappened()}`);
 });
 
+// The guards of the delete and the pause, as claims: without them the scenario's later Thens all
+// hold when no delete happened, or when its trash never went out during the pause.
+Then(/^the delete of "([^"]*)" succeeded, and its trash was sent during the rate-limit pause$/, function (this: DriveWorld, path: string) {
+  const paused = this.pausedTrash;
+  claim(paused?.path === path, () => `no delete of "${path}" was made to go out during a pause.\n${this.whatHappened()}`);
+  const { deleted } = paused;
+  claim(deleted.exitCode === 0, () => `deleting the mounted file "${path}" exited ${deleted.exitCode} (${deleted.command}): ${deleted.stderr}\n${this.whatHappened()}`);
+  claim(paused.rateLimitMet === true, () => `the listing that was to start the rate-limit pause did not meet its rate limit.\n${this.whatHappened()}`);
+  claim(paused.trashedBeforePause === 0, () => `the Drive had ${paused.trashedBeforePause ?? "unknown"} trash call(s) before the rate-limit pause started, not 0.\n${this.whatHappened()}`);
+  claim(paused.sent === true, () => `the serve did not say that the trash of "${path}" did not happen.\n${this.whatHappened()}`);
+});
+
 // The rate-limited uploader and one more: the file reached the Drive once, as one node of one revision.
 Then(/^the Drive was asked for 2 uploaders and no revision uploader$/, async function (this: DriveWorld) {
   const calls = await this.control?.calls();

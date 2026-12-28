@@ -180,6 +180,20 @@ When(/^the user deletes the mounted folder "([^"]*)" and everything in it$/, asy
   await this.deleteMountedFolder(path);
 });
 
+When(
+  /^the user deletes the mounted file "([^"]*)", and lists the mounted folder "([^"]*)" before its trash goes to the Drive$/,
+  async function (this: DriveWorld, path: string, folder: string) {
+    await this.deleteMountedFileThenListFolder(path, folder);
+  },
+);
+
+When(
+  /^the trash of "([^"]*)" is sent while the rate-limit pause lasts, and then the (\d+) seconds of the pause pass$/,
+  async function (this: DriveWorld, path: string, seconds: string) {
+    await this.waitForTrashSentThroughPause(path, Number(seconds));
+  },
+);
+
 When(/^the trash of "([^"]*)" reaches the Drive$/, async function (this: DriveWorld, path: string) {
   await this.waitForTrashToReachDrive(path);
 });

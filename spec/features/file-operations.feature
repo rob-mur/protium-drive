@@ -41,6 +41,20 @@ Feature: Deleting, renaming, moving and making folders through the mount
     And the Drive holds "Photos/beach.jpg" as the node it was, outside its trash, and its trash holds nothing
     And the serve logged one warning that names "Photos/beach.jpg"
 
+  # Red on main: the serve logs a second rate-limit warning for the trash the pause refuses (#313).
+  @id:a-file-whose-trash-the-rate-limit-pause-refuses-shows-again-in-the-mount
+  Scenario: A file deleted through the mount whose trash the rate-limit pause refuses shows again, with no second rate-limit warning
+    Given a Drive whose My files holds the file "Photos/beach.jpg" containing "sand and sea"
+    And the Drive's My files holds the folder "Videos"
+    And the Drive rate-limits the next listing of "Videos"
+    And the user mounts the Drive at a folder with a dir cache time of "5s"
+    When the user deletes the mounted file "Photos/beach.jpg", and lists the mounted folder "Videos" before its trash goes to the Drive
+    And the trash of "Photos/beach.jpg" is sent while the rate-limit pause lasts, and then the 30 seconds of the pause pass
+    Then the delete of "Photos/beach.jpg" succeeded, and its trash was sent during the rate-limit pause
+    And within 15 seconds the mounted folder "Photos" holds exactly "beach.jpg"
+    And the Drive holds "Photos/beach.jpg" as the node it was, outside its trash, and its trash holds nothing
+    And the serve logged one rate-limit warning
+
   @id:a-file-renamed-through-the-mount-keeps-its-node
   Scenario: A file renamed through the mount has the new name on the Drive, and keeps its node
     Given a Drive whose My files holds the file "Photos/beach.jpg" containing "sand and sea"

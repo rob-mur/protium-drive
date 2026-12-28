@@ -219,6 +219,12 @@ export class DriveWorld extends World {
    * refused it as the pause ended, and the Drive's calls then.
    */
   pausedUpload?: { path: string; refusals: number; callsAtEnd?: CallCounts };
+  /**
+   * A delete the user made at the mount point whose trash was to go out during a rate-limit pause:
+   * whether the listing that was to start the pause met its rate limit, how many trashes had
+   * reached the Drive by then, and whether the serve then said the trash of the path did not happen.
+   */
+  pausedTrash?: { path: string; deleted: MountOutcome; rateLimitMet?: boolean; trashedBeforePause?: number; sent?: boolean };
   /** The deletes, moves and new folders the user made at the mount point, oldest first. */
   readonly mountedChanges: { what: string; outcome: MountOutcome }[] = [];
   /** A `mount` a When ran to its end, and what the folder held after it. */
@@ -1021,6 +1027,51 @@ export class DriveWorld extends World {
     );
     if (!retried) this.trouble(`the mount did not try the upload of ${path} again within ${MOUNT_MS / 1000} s; the serve refused it ${refusals()} time(s)`);
     this.pausedUpload = { path, refusals: refusals(), callsAtEnd: await this.calls(mount) };
+    const control = mount.control;
+    if (control) await this.attempt(`moving the clock on ${seconds} s`, () => control.advanceClock(seconds));
+    else this.trouble(`no control channel to move the clock on ${seconds} s`);
+  }
+
+  /**
+   * Deletes the mounted file `path`, then lists the mounted `folder` at once, before the serve
+   * sends the trash of `path`, so the rate limit a Given aimed at that listing starts the pause
+   * while the delete still waits. It records in `pausedTrash` whether the rate limit was met and
+   * how many trashes had reached the Drive by then: had the trash of `path` reached it, the scenario
+   * would test no trash sent in the pause. A Then claims both.
+   */
+  async deleteMountedFileThenListFolder(path: string, folder: string): Promise<void> {
+    const mount = await this.ensureMounted();
+    const deleted = await removeMounted(join(mount.mountpoint, path));
+    this.mountedChanges.push({ what: `deleting the mounted file ${path}`, outcome: deleted });
+    const paused: NonNullable<DriveWorld["pausedTrash"]> = { path, deleted };
+    this.pausedTrash = paused;
+    const listing = listMounted(join(mount.mountpoint, folder));
+    const control = mount.control;
+    if (control) {
+      const rateLimited = async () => !(await control.pendingFaults()).some((fault) => fault.kind === "rate-limited" && fault.path === folder);
+      paused.rateLimitMet = await poll(rateLimited, { withinMs: SETTLE_MS }).then(
+        () => true,
+        () => false,
+      );
+      const calls = await this.calls(mount);
+      paused.trashedBeforePause = calls ? (calls.methods.trashNodes ?? 0) : undefined;
+    } else this.trouble("no control channel to see the rate limit of the listing met");
+    this.mountedListings.push({ path: folder, outcome: await listing });
+  }
+
+  /**
+   * Waits until the mount's serve has sent the trash of `path` and says the trash did not happen,
+   * in a line of its own that names the path, then moves the Drive's clock on by `seconds`, the
+   * length of the pause. The pause holds the trash back without a call to the Drive, so the log is
+   * the one place that shows it was sent. It records in `pausedTrash` whether the serve said so.
+   */
+  async waitForTrashSentThroughPause(path: string, seconds: number): Promise<void> {
+    const mount = await this.ensureMounted();
+    const named = `/${path}`;
+    const said = () =>
+      mount.process.output.split("\n").some((line) => /^[a-z]+: /.test(line) && line.includes(named) && line.includes("trash"));
+    const sent = await mount.process.waitFor(said, SETTLE_MS);
+    if (this.pausedTrash?.path === path) this.pausedTrash.sent = sent;
     const control = mount.control;
     if (control) await this.attempt(`moving the clock on ${seconds} s`, () => control.advanceClock(seconds));
     else this.trouble(`no control channel to move the clock on ${seconds} s`);
