@@ -749,6 +749,22 @@ describe('DELETE', () => {
         }
     });
 
+    test('a trash Proton refuses as invalid logs the path, Proton\'s code and message, and the file shows again', async () => {
+        const warnings: string[] = [];
+        const tree = treeWithTrashes({ Photos: PHOTOS, 'Photos/old.jpg': fileEntry('old.jpg', 12) });
+        tree.trashMany = async (entries: Entry[]) => entries.map((entry) => ({ entry, error: new ValidationError('Too many children in trash', 200300) }));
+        const logger = { ...QUIET, warn: (line: string) => warnings.push(line) };
+        const pendingTrash = new PendingTrash({ tree, logger, setTimeout: () => 0, clearTimeout: () => {} });
+        const handle = createWebDavHandler({ tree, logger, pendingTrash });
+        expect((await handle(new Request('http://127.0.0.1/Photos/old.jpg', { method: 'DELETE' }))).status).toBe(204);
+        await pendingTrash.send();
+        expect(warnings).toHaveLength(1);
+        expect(warnings[0]).toContain('/Photos/old.jpg');
+        expect(warnings[0]).toContain('code 200300');
+        expect(warnings[0]).toContain('Too many children in trash');
+        expect(pendingTrash.hides(['Photos', 'old.jpg'])).toBe(false);
+    });
+
     test('a DELETE during a Proton cool-down is 503 with Retry-After, and the file stays', async () => {
         const { tree, pendingTrash } = withPendingTrash(treeWithTrashes({ Photos: PHOTOS, 'Photos/beach.jpg': fileEntry('beach.jpg', 12) }));
         tree.backoff.note(new RateLimitedError('slow down'));

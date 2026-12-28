@@ -1,3 +1,5 @@
+import { ValidationError } from '@protontech/drive-sdk';
+
 import type { Logger } from '../../vendor/proton-drive-sdk-account';
 
 import type { Entry } from '../drive/entry';
@@ -110,7 +112,7 @@ export class PendingTrash {
             for (const path of batch.keys()) this.sending.delete(path);
         }
         if (failed.length > 0) {
-            const reasons = [...new Set(failed.map(({ error }) => (error instanceof Error ? error.message : String(error))))];
+            const reasons = [...new Set(failed.map(({ error }) => reason(error)))];
             this.options.logger.warn(
                 `Could not move ${failed.map(({ path }) => `/${path}`).join(', ')} to the Drive's trash (${reasons.join('; ')}); they show again`,
             );
@@ -123,4 +125,10 @@ export class PendingTrash {
         this.debounce = undefined;
         this.cap = undefined;
     }
+}
+
+/** Why the Drive refused an entry: Proton's message, after Proton's code when the error has one (#276). */
+function reason(error: unknown): string {
+    if (error instanceof ValidationError && error.code !== undefined) return `code ${error.code}: ${error.message}`;
+    return error instanceof Error ? error.message : String(error);
 }

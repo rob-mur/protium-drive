@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { RateLimitedError } from '@protontech/drive-sdk';
+import { RateLimitedError, ValidationError } from '@protontech/drive-sdk';
 
 import { Backoff } from '../drive/backoff.ts';
 import type { Entry } from '../drive/entry.ts';
@@ -156,8 +156,39 @@ describe('PendingTrash', () => {
         expect(warnings).toHaveLength(1);
         expect(warnings[0]).toContain('/Photos/beach.jpg');
         expect(warnings[0]).toContain('/Photos/hill.jpg');
+        expect(warnings[0]).toContain('refused');
         expect(pending.hides(['Photos', 'beach.jpg'])).toBe(false);
         expect(pending.hides(['Photos', 'hill.jpg'])).toBe(false);
+    });
+
+    /** The one warning when the Drive refuses beach.jpg and hill.jpg, in one batch, with these errors. */
+    async function warningFor(beach: Error, hill: Error) {
+        const { clock, pending, warnings, tree } = setup(PHOTOS);
+        const errors: Record<string, Error> = { 'uid-Photos/beach.jpg': beach, 'uid-Photos/hill.jpg': hill };
+        tree.trashMany = async (entries: Entry[]) => entries.map((entry) => ({ entry, error: errors[entry.uid]! }));
+        await pending.add(['Photos', 'beach.jpg']);
+        await pending.add(['Photos', 'hill.jpg']);
+        await clock.advance(TRASH_DEBOUNCE_MS);
+        expect(warnings).toHaveLength(1);
+        return warnings[0]!;
+    }
+
+    test('the warning gives Proton\'s code for each refused entry that has one', async () => {
+        const warning = await warningFor(new ValidationError('Too many children in trash', 200300), new ValidationError('Trash is busy', 2501));
+        expect(warning).toContain('code 200300: Too many children in trash');
+        expect(warning).toContain('code 2501: Trash is busy');
+    });
+
+    test('a refusal Proton sends with no code gives its message and no code text', async () => {
+        const warning = await warningFor(new ValidationError('Trash is busy'), new ValidationError('Trash is busy'));
+        expect(warning).toContain('Trash is busy');
+        expect(warning).not.toContain('code');
+        expect(warning).not.toContain('undefined');
+    });
+
+    test('entries refused with the same code show that code once', async () => {
+        const warning = await warningFor(new ValidationError('Too many children in trash', 200300), new ValidationError('Too many children in trash', 200300));
+        expect(warning.split('code 200300')).toHaveLength(2);
     });
 
     test('a delete during a Proton cool-down is refused with the 503, and nothing waits', async () => {
