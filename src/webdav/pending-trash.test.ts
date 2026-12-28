@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { RateLimitedError, ValidationError } from '@protontech/drive-sdk';
 
 import { Backoff } from '../drive/backoff.ts';
+import { PauseRefusal } from '../drive/errors.ts';
 import type { Entry } from '../drive/entry.ts';
 import { DriveTree } from '../drive/tree.ts';
 import { PendingTrash, TRASH_CAP_MS, TRASH_DEBOUNCE_MS } from './pending-trash.ts';
@@ -64,8 +65,10 @@ function setup(paths: Record<string, Entry>, refuse: string[] = []) {
     const clock = manualClock();
     const { tree, batches, control } = treeHolding(paths, refuse);
     const warnings: string[] = [];
-    const pending = new PendingTrash({ tree, logger: { ...QUIET, warn: (line: string) => warnings.push(line) }, ...clock });
-    return { clock, pending, batches, warnings, tree, control };
+    const infos: string[] = [];
+    const logger = { ...QUIET, info: (line: string) => infos.push(line), warn: (line: string) => warnings.push(line) };
+    const pending = new PendingTrash({ tree, logger, ...clock });
+    return { clock, pending, batches, warnings, infos, tree, control };
 }
 
 const PHOTOS = {
@@ -163,13 +166,14 @@ describe('PendingTrash', () => {
 
     /** The one warning when the Drive refuses beach.jpg and hill.jpg, in one batch, with these errors. */
     async function warningFor(beach: Error, hill: Error) {
-        const { clock, pending, warnings, tree } = setup(PHOTOS);
+        const { clock, pending, warnings, infos, tree } = setup(PHOTOS);
         const errors: Record<string, Error> = { 'uid-Photos/beach.jpg': beach, 'uid-Photos/hill.jpg': hill };
         tree.trashMany = async (entries: Entry[]) => entries.map((entry) => ({ entry, error: errors[entry.uid]! }));
         await pending.add(['Photos', 'beach.jpg']);
         await pending.add(['Photos', 'hill.jpg']);
         await clock.advance(TRASH_DEBOUNCE_MS);
         expect(warnings).toHaveLength(1);
+        expect(infos).toEqual([]);
         return warnings[0]!;
     }
 
@@ -189,6 +193,34 @@ describe('PendingTrash', () => {
     test('entries refused with the same code show that code once', async () => {
         const warning = await warningFor(new ValidationError('Too many children in trash', 200300), new ValidationError('Too many children in trash', 200300));
         expect(warning.split('code 200300')).toHaveLength(2);
+    });
+
+    test('a batch the rate-limit pause refuses logs no second rate-limit warning, and still says the files show again', async () => {
+        const { clock, pending, warnings, infos, tree } = setup(PHOTOS);
+        tree.trashMany = async (entries: Entry[]) => entries.map((entry) => ({ entry, error: new PauseRefusal(30) }));
+        await pending.add(['Photos', 'beach.jpg']);
+        await clock.advance(TRASH_DEBOUNCE_MS);
+        expect(warnings).toEqual([]);
+        expect(infos).toHaveLength(1);
+        expect(infos[0]).toContain('/Photos/beach.jpg');
+        expect(infos[0]).toContain('show again');
+        expect(infos[0]).not.toContain('rate limit:');
+    });
+
+    test('in a batch refused partly by the pause, the entries refused for another reason still warn', async () => {
+        const { clock, pending, warnings, infos, tree } = setup(PHOTOS);
+        const errors: Record<string, Error> = { 'uid-Photos/beach.jpg': new PauseRefusal(30), 'uid-Photos/hill.jpg': new ValidationError('Trash is busy', 2501) };
+        tree.trashMany = async (entries: Entry[]) => entries.map((entry) => ({ entry, error: errors[entry.uid]! }));
+        await pending.add(['Photos', 'beach.jpg']);
+        await pending.add(['Photos', 'hill.jpg']);
+        await clock.advance(TRASH_DEBOUNCE_MS);
+        expect(warnings).toHaveLength(1);
+        expect(warnings[0]).toContain('/Photos/hill.jpg');
+        expect(warnings[0]).toContain('code 2501: Trash is busy');
+        expect(warnings[0]).not.toContain('beach.jpg');
+        expect(warnings[0]).not.toContain('rate limit');
+        expect(infos).toHaveLength(1);
+        expect(infos[0]).toContain('/Photos/beach.jpg');
     });
 
     test('a delete during a Proton cool-down is refused with the 503, and nothing waits', async () => {

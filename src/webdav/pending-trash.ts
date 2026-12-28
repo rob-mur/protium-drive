@@ -2,6 +2,7 @@ import { ValidationError } from '@protontech/drive-sdk';
 
 import type { Logger } from '../../vendor/proton-drive-sdk-account';
 
+import { PauseRefusal } from '../drive/errors';
 import type { Entry } from '../drive/entry';
 import type { DriveTree } from '../drive/tree';
 
@@ -111,11 +112,18 @@ export class PendingTrash {
         } finally {
             for (const path of batch.keys()) this.sending.delete(path);
         }
-        if (failed.length > 0) {
-            const reasons = [...new Set(failed.map(({ error }) => reason(error)))];
-            this.options.logger.warn(
-                `Could not move ${failed.map(({ path }) => `/${path}`).join(', ')} to the Drive's trash (${reasons.join('; ')}); they show again`,
+        // The rate limit that started a pause has its own warning, so a batch the pause refuses is not
+        // a second one; the files still show again, which the user is told at info (#313).
+        const paused = failed.filter(({ error }) => error instanceof PauseRefusal);
+        const refused = failed.filter(({ error }) => !(error instanceof PauseRefusal));
+        if (paused.length > 0) {
+            this.options.logger.info(
+                `Did not move ${paths(paused)} to the Drive's trash while the serve waits out the earlier rate limit; they show again`,
             );
+        }
+        if (refused.length > 0) {
+            const reasons = [...new Set(refused.map(({ error }) => reason(error)))];
+            this.options.logger.warn(`Could not move ${paths(refused)} to the Drive's trash (${reasons.join('; ')}); they show again`);
         }
     }
 
@@ -125,6 +133,10 @@ export class PendingTrash {
         this.debounce = undefined;
         this.cap = undefined;
     }
+}
+
+function paths(failed: { path: string }[]): string {
+    return failed.map(({ path }) => `/${path}`).join(', ');
 }
 
 /** Why the Drive refused an entry: Proton's message, after Proton's code when the error has one (#276). */
