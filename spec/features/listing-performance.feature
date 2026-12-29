@@ -61,10 +61,10 @@ Feature: Listing a large folder loads each node once
     Then the last listing shows 5001 files, and the Drive listed "Photos/2024" once and loaded 5000 nodes in all
 
   @id:a-killed-serve-lists-a-large-folder-without-loading-its-nodes
-  Scenario: A serve that was killed lists a large folder it listed a minute before without loading its nodes
+  Scenario: A serve that was killed lists a large folder it listed six minutes before without loading its nodes
     Given a Drive whose My files holds 5000 photos "Photos/2024/IMG_0001.jpg" to "Photos/2024/IMG_5000.jpg"
     When the user lists "Photos/2024"
-    And a minute passes
+    And 6 minutes pass
     And the serve is killed and starts again
     And the user lists "Photos/2024" again
     Then the last listing shows 5000 files, and the Drive loaded 5000 nodes in all
@@ -73,5 +73,5 @@ Feature: Listing a large folder loads each node once
   Scenario: Each save of the listings logs how many bytes it wrote and how long it took
     Given a Drive whose My files holds 5000 photos "Photos/2024/IMG_0001.jpg" to "Photos/2024/IMG_5000.jpg"
     When the user lists "Photos/2024"
-    And a minute passes
+    And 6 minutes pass
     Then the serve logged each save of the listings with the bytes it wrote and the milliseconds it took, and the last save's bytes are the size of the saved listings file

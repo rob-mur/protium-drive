@@ -92,10 +92,6 @@ When(/^the serve restarts$/, async function (this: DriveWorld) {
   await this.restartServe();
 });
 
-When(/^a minute passes$/, async function (this: DriveWorld) {
-  await this.pass(60);
-});
-
 // SIGKILL, as a crash, an out-of-memory kill or a power loss ends it: the serve saves nothing at the end.
 When(/^the serve is killed and starts again$/, async function (this: DriveWorld) {
   await this.killServe();
