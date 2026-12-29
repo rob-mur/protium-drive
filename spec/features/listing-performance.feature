@@ -42,6 +42,27 @@ Feature: Listing a large folder loads each node once
       | plain.jpg  | file | 5    |
     And the Drive loaded the nodes of "Photos/Été 🌞.jpg" and "Photos/plain.jpg" once each in all
 
+  @id:a-restarted-serve-lists-a-name-with-a-backslash-without-loading-its-node
+  Scenario: A restarted serve lists a name with a backslash it listed before without loading its node
+    Given a Drive whose My files holds the file "Photos/back\slash.jpg" containing "slash"
+    And the Drive's My files holds the file "Photos/plain.jpg" containing "plain"
+    When the user lists "Photos"
+    And the serve restarts
+    And the user lists "Photos" again
+    Then the listing shows exactly:
+      | name            | kind | size |
+      | back\\slash.jpg | file | 5    |
+      | plain.jpg       | file | 5    |
+    And the Drive loaded the nodes of "Photos/back\slash.jpg" and "Photos/plain.jpg" once each in all
+
+  @id:a-serve-whose-saved-listings-are-damaged-lists-the-folder-from-the-drive-again
+  Scenario: A serve whose saved listings file is damaged lists the folder from the Drive again
+    Given a Drive whose My files holds 3 photos "Photos/2024/IMG_0001.jpg" to "Photos/2024/IMG_0003.jpg"
+    When the user lists "Photos/2024"
+    And the serve stops, its saved listings file is damaged, and the serve starts again
+    And the user lists "Photos/2024" again
+    Then the last listing shows 3 files, and the Drive loaded 6 nodes in all
+
   @id:writing-into-a-listed-folder-lists-it-no-more
   Scenario: Writing photos into a large folder the serve has listed lists the folder no more
     Given a Drive whose My files holds 5000 photos "Photos/2024/IMG_0001.jpg" to "Photos/2024/IMG_5000.jpg"

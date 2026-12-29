@@ -380,6 +380,22 @@
       "expected_status": "green"
     },
     {
+      "id": "a-restarted-serve-lists-a-name-with-a-backslash-without-loading-its-node",
+      "path": "spec/features/listing-performance.feature",
+      "expected_status": "red",
+      "failing_step": [
+        "^the Drive loaded the nodes of \"([^\"]*)\" and \"([^\"]*)\" once each in all$"
+      ]
+    },
+    {
+      "id": "a-serve-whose-saved-listings-are-damaged-lists-the-folder-from-the-drive-again",
+      "path": "spec/features/listing-performance.feature",
+      "expected_status": "red",
+      "failing_step": [
+        "^the last listing shows (\\d+) files, and the Drive loaded (\\d+) nodes in all$"
+      ]
+    },
+    {
       "id": "a-killed-serve-lists-a-large-folder-without-loading-its-nodes",
       "duration_s": 5,
       "path": "spec/features/listing-performance.feature",

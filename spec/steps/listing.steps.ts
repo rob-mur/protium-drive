@@ -3,7 +3,7 @@
 // serve logs for each save of its listings.
 // "Loaded N nodes" counts the arranged photos' nodes only, summed over the user's actions, so it
 // holds across a restart, which starts the Receive arm's counts again from zero.
-import { statSync } from "node:fs";
+import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { Given, Then, When } from "@cucumber/cucumber";
@@ -95,6 +95,22 @@ When(/^the serve restarts$/, async function (this: DriveWorld) {
 // SIGKILL, as a crash, an out-of-memory kill or a power loss ends it: the serve saves nothing at the end.
 When(/^the serve is killed and starts again$/, async function (this: DriveWorld) {
   await this.killServe();
+  await this.ensureServing();
+});
+
+// A clean stop saves the listings; then the file's first colon becomes a space, as a bad disk or a
+// stray edit can leave it, so the file is no longer the JSON the serve wrote.
+When(/^the serve stops, its saved listings file is damaged, and the serve starts again$/, async function (this: DriveWorld) {
+  await this.serve?.process.stop();
+  const file = join(this.dirs.state, LISTINGS_FILE);
+  let text = "";
+  try {
+    text = readFileSync(file, "utf8");
+  } catch {
+    // No file: the claim below says so.
+  }
+  claim(text.includes(":"), () => `the stopped serve left no ${LISTINGS_FILE} in its state folder to damage.\n${this.whatHappened()}`);
+  writeFileSync(file, text.replace(":", " "));
   await this.ensureServing();
 });
 
