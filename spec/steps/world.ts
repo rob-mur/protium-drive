@@ -1243,7 +1243,8 @@ After(async function (this: DriveWorld) {
  * timer once the race settles, so a write that ends in time holds no process open after cucumber.
  */
 function settled(path: string, writing: Promise<Outcome>): Promise<Outcome> {
-  const unended: Outcome = { command: `writing ${path}`, exitCode: -1, stdout: new Uint8Array(), stderr: `the write did not end ${SETTLE_MS / 1000} s after the clock moved`, exchanges: [], timedOut: true };
+  const limit = `${SETTLE_MS / 1000} s after the clock moved`;
+  const unended: Outcome = { command: `writing ${path}`, exitCode: -1, stdout: new Uint8Array(), stderr: `the write did not end ${limit}`, exchanges: [], timedOut: true, limit };
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<Outcome>((resolve) => (timer = setTimeout(() => resolve(unended), SETTLE_MS)));
   return Promise.race([writing, late]).finally(() => clearTimeout(timer));

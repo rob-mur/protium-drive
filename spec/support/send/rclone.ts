@@ -26,6 +26,11 @@ export interface Outcome {
   stderr: string;
   exchanges: Exchange[];
   timedOut: boolean;
+  /**
+   * The limit it did not end within, as a failure message names it, e.g. "10 s after the clock
+   * moved". Unset, a timed-out outcome ran out the command's own limit.
+   */
+  limit?: string;
 }
 
 /** One entry of a listing (`rclone lsjson`). */
@@ -157,7 +162,7 @@ export function refusal(outcome: Outcome, method: string): Exchange | undefined 
 
 /** What the command did, for a failure message. */
 export function describe(outcome: Outcome): string {
-  const ended = outcome.timedOut ? `did not end in ${COMMAND_TIMEOUT_MS / 1000} s` : `exited ${outcome.exitCode}`;
+  const ended = outcome.timedOut ? `did not end ${outcome.limit ?? `in ${COMMAND_TIMEOUT_MS / 1000} s`}` : `exited ${outcome.exitCode}`;
   const seen = outcome.exchanges.length
     ? outcome.exchanges.map((e) => `${e.method} ${e.path} -> ${e.status ?? "no response"}${e.headers["retry-after"] ? ` (Retry-After: ${e.headers["retry-after"]})` : ""}`)
     : ["no HTTP exchange"];
