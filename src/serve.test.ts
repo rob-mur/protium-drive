@@ -7,6 +7,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 
 import { authLogin } from './auth/login.ts';
 import { LISTING_CACHE_FILE_NAME, ListingCacheFile, type ListingSnapshot } from './drive/listing-cache.ts';
+import { LISTING_SAVE_INTERVAL_MS } from './drive/listing-saver.ts';
 import { createLogger } from './logger.ts';
 import { saveListings, serveCommand, NOT_SIGNED_IN, LOOPBACK_WARNING, NEEDS_LOGIN, REFUSED_SESSION } from './serve.ts';
 import { SessionFileStore } from './session/store.ts';
@@ -509,7 +510,7 @@ describe('serveCommand listing cache', () => {
         expect(listed).toEqual(['Photos', 'beach.jpg']);
     }, SIGN_IN_TIMEOUT_MS);
 
-    test('a running serve saves the listings it loaded within a minute, before any stop', async () => {
+    test('a running serve saves the listings it loaded within one save interval, before any stop', async () => {
         const stateDir = scratch('state');
         const driveDir = scratch('drive');
         await seedDrive(driveDir, [{ path: '/Photos/beach.jpg', type: 'file', contentBase64: btoa('sand') }]);
@@ -523,7 +524,7 @@ describe('serveCommand listing cache', () => {
             await fetch(new URL('clock/advance', control), {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ seconds: 60 }),
+                body: JSON.stringify({ seconds: LISTING_SAVE_INTERVAL_MS / 1000 }),
             });
             savedWhileRunning = await new ListingCacheFile(stateDir).read();
         });

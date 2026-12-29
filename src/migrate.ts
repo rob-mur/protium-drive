@@ -116,7 +116,7 @@ export async function migrateNodeKeysCommand(options: MigrateCommandOptions): Pr
             }
             const sdk = await connection.createDriveClient();
             const clock = connection.clock;
-            const tree = new DriveTree(sdk, logger, new Backoff(clock?.now.bind(clock)));
+            const tree = new DriveTree(sdk, logger, new Backoff(clock?.now.bind(clock)), { nodeKeys: true });
             const migration = await migrateNodeKeys({
                 sdk,
                 tree,

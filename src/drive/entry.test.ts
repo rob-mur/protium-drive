@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { NodeType } from '@protontech/drive-sdk';
 
-import { toEntry, isSkipped } from './entry.ts';
+import { type Entry, entryOf, heldEntry, isSkipped, toEntry } from './entry.ts';
 import type { NodeEntity } from '@protontech/drive-sdk';
 
 function node(overrides: Record<string, unknown> = {}): NodeEntity {
@@ -111,5 +111,48 @@ describe('toEntry media type', () => {
         for (const bad of ['text/plain\r\nX-Injected: yes', 'text/plain\x01', 'text', 'text/', '/plain', 'text/plain; charset', 'te xt/plain', '', 'text/pläin', 'text/plain; a="b\nc"']) {
             expect(mediaTypeOf(bad)).toBe('application/octet-stream');
         }
+    });
+});
+
+describe('heldEntry and entryOf', () => {
+    const file: Entry = {
+        uid: 'volume-1~node-1',
+        name: 'IMG_0001.jpg',
+        kind: 'file',
+        size: 42,
+        modified: new Date('2026-01-02T03:04:05.678Z'),
+        created: new Date('2026-01-01T00:00:00Z'),
+        mediaType: 'image/jpeg',
+        sha1: 'abc',
+        revisionUid: 'volume-1~node-1~revision-1',
+        parentUid: 'volume-1~folder-1',
+        treeEventScopeId: 'volume-1',
+    };
+
+    test('an entry held in its folder comes back whole, without the parts every entry repeats', () => {
+        const held = heldEntry(file, 'volume-1~folder-1');
+        expect(held).toMatchObject({ volume: 'volume-1', node: 'node-1', revision: 'revision-1', modified: file.modified.getTime() });
+        expect(held).not.toHaveProperty('parentUid');
+        expect(entryOf(held, 'volume-1~folder-1')).toEqual(file);
+    });
+
+    test('a parent other than the folder and a UID with no volume come back as they were', () => {
+        for (const entry of [
+            { ...file, parentUid: 'volume-1~elsewhere' },
+            { ...file, uid: 'node-1', revisionUid: 'node-1~rev' },
+            { ...file, kind: 'folder' as const, size: 0, mediaType: undefined, sha1: undefined, revisionUid: undefined },
+        ]) {
+            expect(entryOf(heldEntry(entry, 'volume-1~folder-1'), 'volume-1~folder-1')).toEqual(entry);
+        }
+    });
+
+    test('a revision UID not under its node UID, which the SDK never makes, is refused', () => {
+        expect(() => heldEntry({ ...file, revisionUid: 'other~revision' }, 'volume-1~folder-1')).toThrow('is not under volume-1~node-1');
+    });
+
+    test('drops the node key unless asked to keep it, for migrate-node-keys', () => {
+        const keyed = { ...file, armoredNodeKey: 'ARMOR' };
+        expect(heldEntry(keyed, 'volume-1~folder-1')).not.toHaveProperty('armoredNodeKey');
+        expect(entryOf(heldEntry(keyed, 'volume-1~folder-1', true), 'volume-1~folder-1')).toEqual(keyed);
     });
 });

@@ -1,8 +1,10 @@
 /**
  * How often a running serve saves its listings. A kill, a crash or a power loss then loses at
- * most this much listing work; the save at a clean stop still saves the rest.
+ * most this much listing work; the save at a clean stop still saves the rest. During uploads
+ * each save rewrites a file of about 200 MB for a tree of 300k entries, so saves are minutes
+ * apart, not seconds (MAC-3598).
  */
-export const LISTING_SAVE_INTERVAL_MS = 30_000;
+export const LISTING_SAVE_INTERVAL_MS = 5 * 60_000;
 
 export type ListingSaverOptions = {
     /**

@@ -77,7 +77,7 @@ async function seedDrive(driveDir: string): Promise<void> {
             ...structuredClone(seed),
             uid,
             name: `IMG_${String(i).padStart(6, '0')}.jpg`,
-            revisions: seed.revisions.map((revision) => ({ ...revision, uid: `${uid}-rev` })),
+            revisions: seed.revisions.map((revision) => ({ ...revision, uid: `${uid}~rev` })),
         };
     }
     writeFileSync(path, JSON.stringify(state));

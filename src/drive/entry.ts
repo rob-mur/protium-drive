@@ -115,3 +115,105 @@ function cleanMediaType(mediaType: string): string {
 export function isSkipped(value: Entry | Skipped): value is Skipped {
     return 'skipped' in value;
 }
+
+/**
+ * An entry as the tree keeps it in memory. A serve holds about 300k of them (MAC-3598), so it
+ * keeps each UID without the volume ID that `uid`, `parentUid` and `revisionUid` all start with,
+ * shares one copy of the volume and scope IDs and the media types, keeps dates as numbers, and
+ * leaves out the parent when it is the folder the entry is listed under. `heldEntry` and
+ * `entryOf` convert.
+ */
+export type HeldEntry = {
+    /** The volume part of `uid` (`<volume>~<node>`), shared; empty when the UID has none. */
+    volume: string;
+    /** `uid` without the volume part. */
+    node: string;
+    name: string;
+    kind: 'file' | 'folder';
+    size: number;
+    /** Milliseconds since the epoch. */
+    modified: number;
+    created: number;
+    mediaType?: string;
+    sha1?: string;
+    /** `revisionUid` without the `<uid>~` it starts with. */
+    revision?: string;
+    /** Set only when it is not the folder the entry is listed under. */
+    parentUid?: string;
+    treeEventScopeId: string;
+    /** Kept only for `migrate-node-keys`; the serve does not read it. */
+    armoredNodeKey?: string;
+};
+
+/** The held form of an entry listed in `folderUid`. Keeps the node key only when `nodeKey` is set. */
+export function heldEntry(entry: Entry, folderUid: string, nodeKey = false): HeldEntry {
+    const cut = entry.uid.indexOf('~');
+    const held: HeldEntry = {
+        volume: cut < 0 ? '' : shared(entry.uid.slice(0, cut)),
+        node: cut < 0 ? entry.uid : copied(entry.uid.slice(cut + 1)),
+        name: entry.name,
+        kind: entry.kind,
+        size: entry.size,
+        modified: entry.modified.getTime(),
+        created: entry.created.getTime(),
+        treeEventScopeId: shared(entry.treeEventScopeId),
+    };
+    if (entry.mediaType !== undefined) held.mediaType = shared(entry.mediaType);
+    if (entry.sha1 !== undefined) held.sha1 = entry.sha1;
+    if (entry.revisionUid !== undefined) {
+        // The SDK makes every revision UID as `<volume>~<node>~<revision>` (makeNodeRevisionUid).
+        if (!entry.revisionUid.startsWith(`${entry.uid}~`)) throw new Error(`revision UID ${entry.revisionUid} is not under ${entry.uid}`);
+        held.revision = copied(entry.revisionUid.slice(entry.uid.length + 1));
+    }
+    if (entry.parentUid !== folderUid) held.parentUid = entry.parentUid;
+    if (nodeKey && entry.armoredNodeKey !== undefined) held.armoredNodeKey = entry.armoredNodeKey;
+    return held;
+}
+
+/** The UID of a held entry. */
+export function uidOf(held: HeldEntry): string {
+    return held.volume === '' ? held.node : `${held.volume}~${held.node}`;
+}
+
+/** The entry a held entry listed in `folderUid` stands for. */
+export function entryOf(held: HeldEntry, folderUid: string): Entry {
+    const uid = uidOf(held);
+    const entry: Entry = {
+        uid,
+        name: held.name,
+        kind: held.kind,
+        size: held.size,
+        modified: new Date(held.modified),
+        created: new Date(held.created),
+        parentUid: held.parentUid ?? folderUid,
+        treeEventScopeId: held.treeEventScopeId,
+    };
+    if (held.mediaType !== undefined) entry.mediaType = held.mediaType;
+    if (held.sha1 !== undefined) entry.sha1 = held.sha1;
+    if (held.revision !== undefined) entry.revisionUid = `${uid}~${held.revision}`;
+    if (held.armoredNodeKey !== undefined) entry.armoredNodeKey = held.armoredNodeKey;
+    return entry;
+}
+
+/**
+ * Bun's `slice` keeps the whole string it was cut from alive, so a UID cut that way saves no memory.
+ * This copies the text into a string of its own. Proton's IDs are ASCII; other text is kept as is.
+ */
+function copied(text: string): string {
+    return LATIN1.test(text) ? Buffer.from(text, 'latin1').toString('latin1') : text;
+}
+const LATIN1 = /^[\x00-\xff]*$/;
+
+/** The most distinct strings `shared` keeps one copy of; past it, a string is held as it is. */
+const SHARED_MAX = 1024;
+const sharedStrings = new Map<string, string>();
+
+/** One copy of a string many entries repeat: a volume or scope ID, a media type. */
+function shared(text: string): string {
+    const known = sharedStrings.get(text);
+    if (known !== undefined) return known;
+    if (sharedStrings.size >= SHARED_MAX) return text;
+    const own = copied(text);
+    sharedStrings.set(own, own);
+    return own;
+}

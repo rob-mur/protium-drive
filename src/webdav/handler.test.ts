@@ -16,11 +16,14 @@ import {
 import { AccountSpace } from '../drive/account-space.ts';
 import { Backoff } from '../drive/backoff.ts';
 import { DriveError } from '../drive/errors.ts';
-import { DriveTree } from '../drive/tree.ts';
+import { Children, DriveTree } from '../drive/tree.ts';
 import { createWebDavHandler, LARGE_LISTING, parseRange } from './handler.ts';
 import { FailedPutGuard } from './guard.ts';
 import { PendingTrash } from './pending-trash.ts';
-import { type Entry, toEntry } from '../drive/entry.ts';
+import { type Entry, heldEntry, toEntry } from '../drive/entry.ts';
+
+/** Children from whole entries, as a fake tree has them. */
+const childrenOf = (entries: readonly Entry[]): Children => new Children(entries.map((entry) => heldEntry(entry, '')), '');
 import type { ByteRange } from '../drive/download.ts';
 
 const ROOT: Entry = {
@@ -41,7 +44,7 @@ function fileEntry(name: string, size: number): Entry {
         size,
         modified: new Date('2026-02-01T00:00:00Z'),
         created: new Date('2026-01-01T00:00:00Z'),
-        revisionUid: `rev-${name}`,
+        revisionUid: `uid-${name}~rev`,
         treeEventScopeId: 'volume-1',
     };
 }
@@ -49,7 +52,7 @@ function fileEntry(name: string, size: number): Entry {
 function treeWithRoot(): DriveTree {
     return {
         root: async () => ROOT,
-        list: async () => [],
+        children: async () => childrenOf([]),
         stat: async (segments: string[]) => (segments.length === 0 ? ROOT : undefined),
     } as unknown as DriveTree;
 }
@@ -59,7 +62,7 @@ function treeWithFiles(files: Record<string, Entry>, content: (file: Entry, rang
     const downloads: { file: Entry; range?: ByteRange }[] = [];
     const tree = {
         root: async () => ROOT,
-        list: async () => [],
+        children: async () => childrenOf([]),
         stat: async (segments: string[]) => files[segments.join('/')],
         read: async (file: Entry, range?: ByteRange) => {
             downloads.push({ file, range });
@@ -124,7 +127,7 @@ describe('createWebDavHandler', () => {
 
     test('PROPFIND of the root answers the storage as quota properties on the root only; of another folder, none', async () => {
         const photos: Entry = { ...ROOT, uid: 'photos', name: 'Photos' };
-        const tree = { root: async () => ROOT, list: async () => [photos], stat: async () => photos } as unknown as DriveTree;
+        const tree = { root: async () => ROOT, children: async () => childrenOf([photos]), stat: async () => photos } as unknown as DriveTree;
         const handle = createWebDavHandler({ tree, logger: QUIET, space: { current: async () => ({ used: 100, available: 400 }) } });
         const root = await (await handle(new Request('http://127.0.0.1/', { method: 'PROPFIND', headers: { Depth: '1' } }))).text();
         expect(root.match(/<D:quota-used-bytes>100<\/D:quota-used-bytes><D:quota-available-bytes>400<\/D:quota-available-bytes>/g)).toHaveLength(1);
@@ -134,14 +137,14 @@ describe('createWebDavHandler', () => {
     });
 
     test('PROPFIND of the root answers a storage with 0 used', async () => {
-        const tree = { root: async () => ROOT, list: async () => [] } as unknown as DriveTree;
+        const tree = { root: async () => ROOT, children: async () => childrenOf([]) } as unknown as DriveTree;
         const handle = createWebDavHandler({ tree, logger: QUIET, space: { current: async () => ({ used: 0, available: 400 }) } });
         const root = await (await handle(new Request('http://127.0.0.1/', { method: 'PROPFIND', headers: { Depth: '0' } }))).text();
         expect(root).toContain('<D:quota-used-bytes>0</D:quota-used-bytes><D:quota-available-bytes>400</D:quota-available-bytes>');
     });
 
     test('PROPFIND of the root answers 207 without the storage when the user record never answers', async () => {
-        const tree = { root: async () => ROOT, list: async () => [] } as unknown as DriveTree;
+        const tree = { root: async () => ROOT, children: async () => childrenOf([]) } as unknown as DriveTree;
         const space = new AccountSpace({ userRecord: () => new Promise(() => {}), backoff: new Backoff(), logger: QUIET, waitMs: 10 });
         const handle = createWebDavHandler({ tree, logger: QUIET, space });
         const response = await handle(new Request('http://127.0.0.1/', { method: 'PROPFIND', headers: { Depth: '0' } }));
@@ -174,7 +177,7 @@ describe('createWebDavHandler', () => {
         const { handle } = handler();
         expect((await handle(new Request('http://127.0.0.1/%zz', { method: 'PROPFIND', headers: { Depth: '0' } }))).status).toBe(400);
 
-        const broken = { root: async () => { throw new Error('boom'); }, list: async () => [], stat: async () => undefined } as unknown as DriveTree;
+        const broken = { root: async () => { throw new Error('boom'); }, children: async () => childrenOf([]), stat: async () => undefined } as unknown as DriveTree;
         const failing = createWebDavHandler({ tree: broken, logger: QUIET });
         const response = await failing(new Request('http://127.0.0.1/', { method: 'PROPFIND', headers: { Depth: '0' } }));
         expect(response.status).toBe(500);
@@ -189,7 +192,7 @@ describe('createWebDavHandler', () => {
 
     test('a DriveError at 500 or above is warned about', async () => {
         const warns: string[] = [];
-        const broken = { root: async () => { throw new DriveError(502, 'Proton broke'); }, list: async () => [], stat: async () => undefined } as unknown as DriveTree;
+        const broken = { root: async () => { throw new DriveError(502, 'Proton broke'); }, children: async () => childrenOf([]), stat: async () => undefined } as unknown as DriveTree;
         const handle = createWebDavHandler({ tree: broken, logger: { ...QUIET, warn: (line: string) => warns.push(line) } });
         const response = await handle(new Request('http://127.0.0.1/', { method: 'PROPFIND', headers: { Depth: '0' } }));
         expect(response.status).toBe(502);
@@ -203,7 +206,7 @@ function treeWithLargeFolders(count: number): DriveTree {
     const children = Array.from({ length: count }, (_, i) => fileEntry(`f${i}.txt`, i));
     return {
         root: async () => ROOT,
-        list: async () => children,
+        children: async () => childrenOf(children),
         stat: async (segments: string[]) => (segments.length === 0 ? ROOT : folder(segments[0])),
     } as unknown as DriveTree;
 }
@@ -288,7 +291,7 @@ describe('auth problem', () => {
         const stats: string[][] = [];
         const tree = {
             root: async () => ROOT,
-            list: async () => [],
+            children: async () => childrenOf([]),
             stat: async (segments: string[]) => {
                 stats.push(segments);
                 return undefined;
@@ -308,7 +311,7 @@ describe('auth problem', () => {
     });
 
     test('an auth problem turns a mid-request failure into 401 rather than 500', async () => {
-        const broken = { root: async () => { throw new Error('boom'); }, list: async () => [], stat: async () => undefined } as unknown as DriveTree;
+        const broken = { root: async () => { throw new Error('boom'); }, children: async () => childrenOf([]), stat: async () => undefined } as unknown as DriveTree;
         const handle = createWebDavHandler({ tree: broken, logger: QUIET, authProblem: () => 'Proton refused the stored session' });
         const response = await handle(new Request('http://127.0.0.1/', { method: 'PROPFIND', headers: { Depth: '0' } }));
         expect(response.status).toBe(401);
@@ -347,7 +350,7 @@ describe('GET and HEAD', () => {
         expect(response.status).toBe(200);
         expect(response.headers.get('Accept-Ranges')).toBe('bytes');
         expect(response.headers.get('Content-Length')).toBe('4096');
-        expect(response.headers.get('ETag')).toBe('"rev-clip.mp4"');
+        expect(response.headers.get('ETag')).toBe('"uid-clip.mp4~rev"');
         expect(new Uint8Array(await response.arrayBuffer())).toEqual(CONTENT);
     });
 
@@ -431,7 +434,7 @@ describe('PUT', () => {
         const uploads: { segments: string[]; name: string; body: string; options: unknown }[] = [];
         const tree = {
             root: async () => ROOT,
-            list: async () => [],
+            children: async () => childrenOf([]),
             stat: async (segments: string[]) => existing[segments.join('/')],
             upload: async (
                 segments: string[],
@@ -448,7 +451,7 @@ describe('PUT', () => {
                     size: options.size ?? 0,
                     modified: options.modified ?? new Date('2026-02-01T00:00:00Z'),
                     created: new Date('2026-01-01T00:00:00Z'),
-                    revisionUid: 'new-rev',
+                    revisionUid: `new-${name}~rev`,
                     treeEventScopeId: 'volume-1',
                 };
                 return { entry, created: !existing[`${segments.join('/')}/${name}`] };
@@ -640,11 +643,13 @@ describe('DELETE', () => {
         const tree = {
             backoff: new Backoff(),
             root: async () => ROOT,
-            list: async (folder: Entry) => {
+            children: async (folder: Entry) => {
                 const prefix = folder === ROOT ? '' : `${pathOf(folder)}/`;
-                return Object.entries(existing)
-                    .filter(([path]) => path.startsWith(prefix) && !path.slice(prefix.length).includes('/'))
-                    .map(([, entry]) => entry);
+                return childrenOf(
+                    Object.entries(existing)
+                        .filter(([path]) => path.startsWith(prefix) && !path.slice(prefix.length).includes('/'))
+                        .map(([, entry]) => entry),
+                );
             },
             stat: async (segments: string[]) => (segments.length === 0 ? ROOT : existing[segments.join('/')]),
             trashable: DriveTree.prototype.trashable,
@@ -895,7 +900,7 @@ describe('MKCOL', () => {
         const created: string[] = [];
         const tree = {
             root: async () => ROOT,
-            list: async () => [],
+            children: async () => childrenOf([]),
             stat: async (segments: string[]) => existing[segments.join('/')],
             createFolder: async (parentSegments: string[], name: string) => {
                 const parent = parentSegments.join('/');
@@ -989,7 +994,7 @@ describe('rate limit', () => {
         backoff.note(new RateLimitedError('slow down'));
         const tree = {
             root: async () => ROOT,
-            list: async () => [],
+            children: async () => childrenOf([]),
             stat: async () => {
                 throw new RateLimitedError('slow down');
             },
@@ -1009,7 +1014,7 @@ describe('rate limit', () => {
         backoff.note(new RateLimitedError('slow down'));
         const tree = {
             root: async () => ROOT,
-            list: async () => [],
+            children: async () => childrenOf([]),
             stat: async () => backoff.check(),
             backoff,
         } as unknown as DriveTree;
@@ -1029,7 +1034,7 @@ describe('rate limit', () => {
         now = 29_500;
         const tree = {
             root: async () => ROOT,
-            list: async () => [],
+            children: async () => childrenOf([]),
             stat: async () => backoff.check(),
             backoff,
         } as unknown as DriveTree;
@@ -1047,7 +1052,7 @@ describe('MOVE', () => {
         const moves: { from: string[]; to: string[]; overwrite: boolean; result: 'created' | 'not-created' }[] = [];
         const tree = {
             root: async () => ROOT,
-            list: async () => [],
+            children: async () => childrenOf([]),
             stat: async (segments: string[]) => existing[segments.join('/')],
             move: async (from: string[], to: string[], overwrite: boolean) => {
                 const entry = existing[to.join('/')];
@@ -1153,7 +1158,7 @@ describe('error mapping', () => {
     function treeWithError(error: Error): DriveTree {
         return {
             root: async () => ROOT,
-            list: async () => [],
+            children: async () => childrenOf([]),
             stat: async () => {
                 throw error;
             },

@@ -38,9 +38,8 @@ function setup(initialState: string | undefined) {
 }
 
 describe('ListingSaver', () => {
-    test('saves at most a minute apart, so a kill loses at most a minute of listing work', () => {
-        expect(LISTING_SAVE_INTERVAL_MS).toBeGreaterThan(0);
-        expect(LISTING_SAVE_INTERVAL_MS).toBeLessThanOrEqual(60_000);
+    test('saves five minutes apart, so a kill loses at most five minutes of listing work', () => {
+        expect(LISTING_SAVE_INTERVAL_MS).toBe(5 * 60_000);
         const { saver, timers } = setup('listings-1');
         saver.start();
         expect(timers.pending()).toEqual([LISTING_SAVE_INTERVAL_MS]);

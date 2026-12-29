@@ -4,6 +4,7 @@ import { DriveEventType, type DriveEvent, NodeType, type NodeEntity, RateLimited
 import { Backoff } from './backoff.ts';
 import { EventWatcher, START_RETRY_MS } from './events.ts';
 import type { DriveSdk } from './sdk.ts';
+import { type Entry, heldEntry } from './entry.ts';
 import type { ListingSnapshot } from './listing-cache.ts';
 import { DriveTree } from './tree.ts';
 
@@ -79,6 +80,11 @@ const created = (eventId: string, nodeUid: string, parentNodeUid: string): Drive
     eventId,
 });
 
+/** Listings of entries in the form a snapshot holds them. */
+function held(listings: [string, Entry[]][]): ListingSnapshot['listings'] {
+    return new Map(listings.map(([folderUid, entries]) => [folderUid, entries.map((entry) => heldEntry(entry, folderUid))]));
+}
+
 describe('EventWatcher', () => {
     test('the last event id is unknown until a poll reads one, then it is the last seen', async () => {
         const s = setup();
@@ -95,7 +101,7 @@ describe('EventWatcher', () => {
             rootUid: 'root',
             eventScopeId: 'scope-1',
             lastEventId: '41',
-            listings: new Map([
+            listings: held([
                 ['root', [{ ...folder, uid: 'a', name: 'a', parentUid: 'root' }]],
                 ['a', []],
                 ['b', []],
@@ -118,7 +124,7 @@ describe('EventWatcher', () => {
             rootUid: 'root',
             eventScopeId: 'scope-1',
             lastEventId: '41',
-            listings: new Map([
+            listings: held([
                 ['root', [{ ...folder, uid: 'a', name: 'a', parentUid: 'root' }, { ...folder, uid: 'b', name: 'b', parentUid: 'root' }]],
                 ['a', [{ ...folder, uid: 'f', name: 'f', parentUid: 'a' }]],
                 ['b', []],
@@ -255,7 +261,7 @@ describe('EventWatcher over the serve’s own uploads', () => {
         return {
             ...node(uid, name, parentUid),
             type: NodeType.File,
-            activeRevision: { uid: `${uid}-rev`, claimedSize: 12, claimedModificationTime: undefined, claimedDigests: {} },
+            activeRevision: { uid: `${uid}~rev`, claimedSize: 12, claimedModificationTime: undefined, claimedDigests: {} },
         } as NodeEntity;
     }
 
@@ -274,7 +280,7 @@ describe('EventWatcher over the serve’s own uploads', () => {
         const uploader = (uid: string) => ({
             uploadFromStream: async (stream: ReadableStream<Uint8Array>) => {
                 await new Response(stream).arrayBuffer();
-                return { completion: async () => ({ nodeUid: uid, nodeRevisionUid: `${uid}-rev2` }) };
+                return { completion: async () => ({ nodeUid: uid, nodeRevisionUid: `${uid}~rev2` }) };
             },
         });
         const sdk = {

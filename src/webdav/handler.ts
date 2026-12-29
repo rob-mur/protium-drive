@@ -14,7 +14,7 @@ import type { Logger } from '../../vendor/proton-drive-sdk-account';
 import type { AccountSpace } from '../drive/account-space';
 import type { ByteRange } from '../drive/download';
 import { DriveError, PauseRefusal } from '../drive/errors';
-import type { DriveTree } from '../drive/tree';
+import { Children, type DriveTree } from '../drive/tree';
 import { servingRequest } from '../proton/crypto-pool';
 import { FailedPutGuard } from './guard';
 import { parsePath } from './paths';
@@ -130,8 +130,8 @@ export function createWebDavHandler(options: HandlerOptions): WebDavHandler {
             return text(403, 'PROPFIND with Depth: infinity is not supported; use Depth: 0 or 1');
         }
         const entry = segments.length === 0 ? await tree.root() : await requireEntry(segments);
-        const listed = depth === '1' && entry.kind === 'folder' ? await tree.list(entry) : [];
-        const children = listed.filter((child) => !pendingTrash.hides([...segments, child.name]));
+        const listed = depth === '1' && entry.kind === 'folder' ? await tree.children(entry) : new Children([], '');
+        const children = listed.without((name) => pendingTrash.hides([...segments, name]));
         // Only the served root carries the storage, as rclone asks the root for it.
         const space = segments.length === 0 ? await options.space?.current() : undefined;
         const turn = children.length > LARGE_LISTING ? largeListingTurn(entry.uid) : undefined;

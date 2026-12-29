@@ -3,6 +3,7 @@ import { AbortError, NodeType, type MaybeMissingNode, type NodeEntity, type Node
 
 import { createTelemetry } from '../logger.ts';
 import { Backoff } from './backoff.ts';
+import { uidOf } from './entry.ts';
 import { DriveTree, UPLOAD_STALL_MS } from './tree.ts';
 import type { ListingSnapshot } from './listing-cache.ts';
 import type { DriveSdk } from './sdk.ts';
@@ -30,7 +31,7 @@ function file(uid: string, name: string, parentUid: string): Node {
         creationTime: new Date('2026-01-01T00:00:00Z'),
         modificationTime: new Date('2026-01-02T00:00:00Z'),
         treeEventScopeId: 'volume-1',
-        activeRevision: { uid: `${uid}-rev`, claimedSize: 3, claimedModificationTime: undefined, claimedDigests: {} },
+        activeRevision: { uid: `${uid}~rev`, claimedSize: 3, claimedModificationTime: undefined, claimedDigests: {} },
     } as Node;
 }
 
@@ -410,7 +411,7 @@ describe('DriveTree upload', () => {
                     resume() {},
                     completion: async () => {
                         order.push(`completed:${where}`);
-                        return { nodeUid: node.uid ?? where, nodeRevisionUid: `${node.uid ?? where}-rev2` };
+                        return { nodeUid: node.uid ?? where, nodeRevisionUid: `${node.uid ?? where}~rev2` };
                     },
                     // Exposed for the tests: what the stream carried.
                     content,
@@ -1613,6 +1614,24 @@ describe('DriveTree cache drops', () => {
     });
 });
 
+describe('DriveTree node keys', () => {
+    const nodes = () =>
+        new Map([
+            ['root', folder('root', 'My files')],
+            ['beach', { ...file('beach', 'beach.jpg', 'root'), encryptedCrypto: { armoredKey: 'ARMOR' } } as Node],
+        ]);
+
+    test('the serve keeps no node key in its listings; only migrate-node-keys reads them', async () => {
+        const tree = new DriveTree(fakeSdk(nodes()) as never, QUIET);
+        expect(await tree.stat(['beach.jpg'])).not.toHaveProperty('armoredNodeKey');
+    });
+
+    test('a tree for migrate-node-keys keeps them', async () => {
+        const tree = new DriveTree(fakeSdk(nodes()) as never, QUIET, new Backoff(), { nodeKeys: true });
+        expect(await tree.stat(['beach.jpg'])).toMatchObject({ armoredNodeKey: 'ARMOR' });
+    });
+});
+
 describe('DriveTree snapshot and restore', () => {
     function fixture(): Map<string, Node> {
         return new Map([
@@ -1640,7 +1659,7 @@ describe('DriveTree snapshot and restore', () => {
         expect(snapshot.rootUid).toBe('root');
         expect(snapshot.eventScopeId).toBe('volume-1');
         expect([...snapshot.listings.keys()].sort()).toEqual(['immich', 'photos', 'root']);
-        expect(snapshot.listings.get('immich')!.map((entry) => entry.uid)).toEqual(['beach']);
+        expect(snapshot.listings.get('immich')!.map(uidOf)).toEqual(['beach']);
     });
 
     test('a dropped listing, and one that is still loading, are not in the snapshot', async () => {

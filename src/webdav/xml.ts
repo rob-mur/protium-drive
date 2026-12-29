@@ -91,7 +91,7 @@ const encoder = new TextEncoder();
 export function multistatusStream(
     segments: string[],
     target: Entry,
-    children: readonly Entry[],
+    children: { readonly length: number; at(index: number): Entry | undefined },
     hooks: { before?: () => Promise<void>; onEnd?: () => void } = {},
     targetSpace?: Space,
 ): ReadableStream<Uint8Array> {
@@ -125,7 +125,7 @@ export function multistatusStream(
                 let chunk = '';
                 const stop = Math.min(next + ENTRIES_PER_CHUNK, children.length);
                 for (; next < stop; next++) {
-                    const child = children[next];
+                    const child = children.at(next)!;
                     chunk += `\n${propResponse([...segments, child.name], child)}`;
                 }
                 controller.enqueue(encoder.encode(chunk));

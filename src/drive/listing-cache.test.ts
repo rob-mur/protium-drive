@@ -3,8 +3,23 @@ import { mkdirSync, mkdtempSync, readdirSync, statSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import type { Entry } from './entry.ts';
+import { type Entry, entryOf, heldEntry } from './entry.ts';
 import { LISTING_CACHE_FILE_NAME, ListingCacheFile, type ListingSnapshot } from './listing-cache.ts';
+
+/** Listings of entries in the form a snapshot holds them. */
+function held(listings: Map<string, Entry[]>): ListingSnapshot['listings'] {
+    return new Map([...listings].map(([folderUid, entries]) => [folderUid, entries.map((entry) => heldEntry(entry, folderUid))]));
+}
+
+/** A file's UID and a revision UID under it, as the SDK makes them. */
+function at(uid: string): Pick<Entry, 'uid' | 'revisionUid'> {
+    return { uid, revisionUid: `${uid}~rev` };
+}
+
+/** A read snapshot's listings, as entries. */
+function entriesOf(read: ListingSnapshot | undefined): Map<string, Entry[]> | undefined {
+    return read && new Map([...read.listings].map(([folderUid, entries]) => [folderUid, entries.map((entry) => entryOf(entry, folderUid))]));
+}
 
 function stateDir(): string {
     return path.join(mkdtempSync(path.join(tmpdir(), 'listing-cache-')), 'state');
@@ -19,7 +34,7 @@ const photo: Entry = {
     created: new Date('2026-01-01T00:00:00Z'),
     mediaType: 'image/jpeg',
     sha1: 'abc',
-    revisionUid: 'photo-1-rev',
+    revisionUid: 'photo-1~rev',
     parentUid: 'photos',
     treeEventScopeId: 'volume-1',
     armoredNodeKey: '-----BEGIN PGP PRIVATE KEY BLOCK-----',
@@ -29,7 +44,7 @@ const snapshot: ListingSnapshot = {
     rootUid: 'root',
     eventScopeId: 'volume-1',
     lastEventId: 'event-7',
-    listings: new Map([['photos', [photo]]]),
+    listings: held(new Map([['photos', [photo]]])),
 };
 
 describe('ListingCacheFile', () => {
@@ -38,9 +53,9 @@ describe('ListingCacheFile', () => {
         await cache.write(snapshot);
         const read = await cache.read();
         const { armoredNodeKey: _, ...photoWithoutKey } = photo;
-        expect(read).toEqual({ ...snapshot, listings: new Map([['photos', [photoWithoutKey]]]) });
-        expect(read?.listings.get('photos')?.[0]).not.toHaveProperty('armoredNodeKey');
-        expect(read?.listings.get('photos')?.[0]?.modified).toBeInstanceOf(Date);
+        expect({ ...read, listings: entriesOf(read) }).toEqual({ ...snapshot, listings: new Map([['photos', [photoWithoutKey]]]) });
+        expect(entriesOf(read)?.get('photos')?.[0]).not.toHaveProperty('armoredNodeKey');
+        expect(entriesOf(read)?.get('photos')?.[0]?.modified).toBeInstanceOf(Date);
     });
 
     test('the file holds no node keys: only migrate-node-keys reads them, and it lists Drive itself', async () => {
@@ -62,20 +77,20 @@ describe('ListingCacheFile', () => {
         );
         const read = await cache.read();
         expect(read?.lastEventId).toBe('event-7');
-        expect(read?.listings.get('photos')?.[0]).toMatchObject({ uid: 'photo-1', name: 'IMG_0001.jpg', sha1: 'abc' });
-        expect(read?.listings.get('photos')?.[0]).not.toHaveProperty('armoredNodeKey');
+        expect(entriesOf(read)?.get('photos')?.[0]).toMatchObject({ uid: 'photo-1', name: 'IMG_0001.jpg', sha1: 'abc' });
+        expect(entriesOf(read)?.get('photos')?.[0]).not.toHaveProperty('armoredNodeKey');
     });
 
     test('the file leaves out a parent and scope that repeat the folder key and the snapshot scope, and reads them back', async () => {
         const dir = stateDir();
-        const moved: Entry = { ...photo, uid: 'photo-2', parentUid: 'elsewhere', treeEventScopeId: 'volume-2' };
+        const moved: Entry = { ...photo, ...at('photo-2'), parentUid: 'elsewhere', treeEventScopeId: 'volume-2' };
         const cache = new ListingCacheFile(dir);
-        await cache.write({ ...snapshot, listings: new Map([['photos', [photo, moved]]]) });
+        await cache.write({ ...snapshot, listings: held(new Map([['photos', [photo, moved]]])) });
         const raw = JSON.parse(await Bun.file(path.join(dir, LISTING_CACHE_FILE_NAME)).text());
         expect(raw.listings.photos[0]).not.toHaveProperty('parentUid');
         expect(raw.listings.photos[0]).not.toHaveProperty('treeEventScopeId');
         expect(raw.listings.photos[1]).toMatchObject({ parentUid: 'elsewhere', treeEventScopeId: 'volume-2' });
-        const read = (await cache.read())?.listings.get('photos');
+        const read = entriesOf(await cache.read())?.get('photos');
         expect(read?.map(({ parentUid, treeEventScopeId }) => ({ parentUid, treeEventScopeId }))).toEqual([
             { parentUid: 'photos', treeEventScopeId: 'volume-1' },
             { parentUid: 'elsewhere', treeEventScopeId: 'volume-2' },
@@ -91,7 +106,7 @@ describe('ListingCacheFile', () => {
                 ...photo,
                 uid: `volume-1~photo-${folder}-${i}-${'n'.repeat(80)}`,
                 name: `IMG_${folder}_${i}.jpg`,
-                revisionUid: `volume-1~rev-${folder}-${i}-${'r'.repeat(80)}`,
+                revisionUid: `volume-1~photo-${folder}-${i}-${'n'.repeat(80)}~${'r'.repeat(80)}`,
                 parentUid: folderUid,
             }));
             // Through JSON, as the tree's entries come: a string built by a template is first stored in
@@ -102,13 +117,14 @@ describe('ListingCacheFile', () => {
                 parsed.map((entry) => ({ ...entry, modified: photo.modified, created: photo.created })),
             );
         }
+        const heldListings = held(listings);
         Bun.gc(true);
         const before = process.memoryUsage().rss;
         let peak = before;
         const sampler = setInterval(() => {
             peak = Math.max(peak, process.memoryUsage().rss);
         }, 5);
-        const bytes = await new ListingCacheFile(dir).write({ ...snapshot, listings });
+        const bytes = await new ListingCacheFile(dir).write({ ...snapshot, listings: heldListings });
         clearInterval(sampler);
         // A write that built a string and an object per entry grew by about 60 MB here; this one grows by about 12 MB.
         expect(bytes).toBeGreaterThan(64 * 2 ** 20);
@@ -125,11 +141,11 @@ describe('ListingCacheFile', () => {
             created: new Date(Date.UTC(5, 0, 1, 2, 3, 4, 5)),
         };
         const cache = new ListingCacheFile(dir);
-        const accented: Entry = { ...photo, uid: 'accented', name: 'Été € 中.jpg' };
-        await cache.write({ ...snapshot, listings: new Map([['ph"otos', [odd, accented]]]) });
+        const accented: Entry = { ...photo, ...at('accented'), name: 'Été € 中.jpg' };
+        await cache.write({ ...snapshot, listings: held(new Map([['ph"otos', [odd, accented]]])) });
         const raw = await Bun.file(path.join(dir, LISTING_CACHE_FILE_NAME)).text();
         expect(raw).toBe(JSON.stringify(JSON.parse(raw)));
-        const [read, readAccented] = (await cache.read())?.listings.get('ph"otos') ?? [];
+        const [read, readAccented] = entriesOf(await cache.read())?.get('ph"otos') ?? [];
         expect(read).toMatchObject({ name: odd.name, size: odd.size, modified: odd.modified, created: odd.created });
         expect(readAccented?.name).toBe(accented.name);
     });
@@ -142,8 +158,8 @@ describe('ListingCacheFile', () => {
 
     test('a write of many listings lets the event loop run while it writes', async () => {
         const dir = stateDir();
-        const entries: Entry[] = Array.from({ length: 50_000 }, (_, i) => ({ ...photo, uid: `photo-${i}`, name: `IMG_${i}.jpg` }));
-        const big: ListingSnapshot = { ...snapshot, listings: new Map([['photos', entries]]) };
+        const entries: Entry[] = Array.from({ length: 50_000 }, (_, i) => ({ ...photo, ...at(`photo-${i}`), name: `IMG_${i}.jpg` }));
+        const big: ListingSnapshot = { ...snapshot, listings: held(new Map([['photos', entries]])) };
         let turns = 0;
         let writing = true;
         const turn = () => {
@@ -156,7 +172,7 @@ describe('ListingCacheFile', () => {
         // One turn at least for each MiB written, so no request waits for the whole file.
         expect(bytes).toBeGreaterThan(8 * 2 ** 20);
         expect(turns).toBeGreaterThanOrEqual(Math.floor(bytes / 2 ** 20));
-        expect((await new ListingCacheFile(dir).read())?.listings.get('photos')).toHaveLength(50_000);
+        expect(entriesOf(await new ListingCacheFile(dir).read())?.get('photos')).toHaveLength(50_000);
     });
 
     test('the file is listing-cache.json with mode 0600, in a 0700 state dir', async () => {
@@ -231,6 +247,68 @@ describe('ListingCacheFile', () => {
         }
         writeFileSync(file, JSON.stringify({ ...raw, listings: null }));
         expect(await cache.read()).toBeUndefined();
+    });
+
+    test('a file read in pieces reads as JSON.parse reads it, whatever its spacing, and names with quotes, backslashes and brackets', async () => {
+        const dir = stateDir();
+        const cache = new ListingCacheFile(dir);
+        const { armoredNodeKey: _, ...unkeyed } = photo;
+        const names = ['a"b', 'c\\d', '}{][,:', 'e\\"', 'Été € 中 😀', ' '];
+        const listings = new Map<string, Entry[]>();
+        for (let folder = 0; folder < 200; folder++) {
+            const folderUid = `volume-1~"folder\\${folder}`;
+            listings.set(
+                folderUid,
+                Array.from({ length: 50 }, (_, i) => ({ ...unkeyed, ...at(`volume-1~photo-${folder}-${i}`), name: `${names[i % names.length]}${i}`, parentUid: folderUid })),
+            );
+        }
+        await cache.write({ ...snapshot, listings: held(listings) });
+        const file = path.join(dir, LISTING_CACHE_FILE_NAME);
+        const raw = JSON.parse(await Bun.file(file).text());
+        // Spread over many of the read's pieces, with spacing JSON allows anywhere.
+        writeFileSync(file, JSON.stringify(raw, null, '\t \r\n'.repeat(40)));
+        const read = await cache.read();
+        expect(read?.lastEventId).toBe('event-7');
+        expect(entriesOf(read)).toEqual(listings);
+    });
+
+    test('a file cut short, or with text after its object, is ignored, not an error', async () => {
+        const dir = stateDir();
+        const cache = new ListingCacheFile(dir);
+        await cache.write(snapshot);
+        const file = path.join(dir, LISTING_CACHE_FILE_NAME);
+        const text = await Bun.file(file).text();
+        for (let end = 0; end < text.length; end++) {
+            writeFileSync(file, text.slice(0, end));
+            expect(await cache.read()).toBeUndefined();
+        }
+        writeFileSync(file, text);
+        expect(await cache.read()).toBeDefined();
+    });
+
+    test('a read parses one listing at a time, never the whole file', async () => {
+        const dir = stateDir();
+        const listings = new Map<string, Entry[]>();
+        for (let folder = 0; folder < 100; folder++) {
+            const folderUid = `volume-1~folder-${folder}`;
+            listings.set(
+                folderUid,
+                Array.from({ length: 100 }, (_, i) => ({ ...photo, ...at(`volume-1~photo-${folder}-${i}`), name: `IMG_${folder}_${i}.jpg`, parentUid: folderUid })),
+            );
+        }
+        const bytes = await new ListingCacheFile(dir).write({ ...snapshot, listings: held(listings) });
+        const parse = JSON.parse;
+        let longest = 0;
+        JSON.parse = (text: string, reviver?: Parameters<typeof parse>[1]) => {
+            longest = Math.max(longest, text.length);
+            return parse(text, reviver);
+        };
+        try {
+            expect((await new ListingCacheFile(dir).read())?.listings.size).toBe(100);
+        } finally {
+            JSON.parse = parse;
+        }
+        expect(longest).toBeLessThan(bytes / 50);
     });
 
     test('a write whose rename fails leaves no temporary file', async () => {

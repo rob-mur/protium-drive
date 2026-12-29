@@ -47,7 +47,7 @@ async function run(folder: string, options: Partial<MigrateOptions> = {}, wrap: 
     const sdk = wrap(new FakeDriveClient(drive));
     const lines: string[] = [];
     const sleeps: number[] = [];
-    const tree = new DriveTree(sdk, QUIET, new Backoff());
+    const tree = new DriveTree(sdk, QUIET, new Backoff(), { nodeKeys: true });
     const migration = await migrateNodeKeys({
         sdk,
         tree,
@@ -496,7 +496,7 @@ describe('a rate limit', () => {
         );
         const sdk = limiting(new FakeDriveClient(drive));
         const backoff = new Backoff(() => now);
-        const tree = new DriveTree(sdk, QUIET, backoff);
+        const tree = new DriveTree(sdk, QUIET, backoff, { nodeKeys: true });
         const sleeps: number[] = [];
 
         const migration = await migrateNodeKeys({
@@ -524,7 +524,7 @@ describe('a rate limit', () => {
 
         const migration = await migrateNodeKeys({
             sdk,
-            tree: new DriveTree(sdk, QUIET, new Backoff(() => now)),
+            tree: new DriveTree(sdk, QUIET, new Backoff(() => now), { nodeKeys: true }),
             logger: QUIET,
             folder: ['Photos'],
             dryRun: false,

@@ -5,13 +5,91 @@ import { withUploadRequest } from '../logger';
 
 import { Backoff } from './backoff';
 import { openDownload, TailBlocks, type ByteRange } from './download';
-import { type Entry, isSkipped, toEntry } from './entry';
+import { type Entry, entryOf, type HeldEntry, heldEntry, isSkipped, toEntry, uidOf } from './entry';
 import { DriveError } from './errors';
 import type { ListingSnapshot } from './listing-cache';
 import type { DriveSdk } from './sdk';
 
-/** One folder's children, by name. */
-type Listing = Map<string, Entry>;
+/** One folder's children, by name, in the compact form a tree of 300k entries needs (MAC-3598). */
+class Listing {
+    private readonly byName = new Map<string, HeldEntry>();
+
+    /** `nodeKeys` keeps each file's node key, which only `migrate-node-keys` reads. */
+    constructor(
+        readonly folderUid: string,
+        private readonly nodeKeys: boolean,
+    ) {}
+
+    /** A listing of entries held already, as a saved snapshot has them. */
+    static of(folderUid: string, held: HeldEntry[]): Listing {
+        const listing = new Listing(folderUid, false);
+        for (const entry of held) listing.byName.set(entry.name, entry);
+        return listing;
+    }
+
+    get(name: string): Entry | undefined {
+        const held = this.byName.get(name);
+        return held && entryOf(held, this.folderUid);
+    }
+
+    entries(): Entry[] {
+        return [...this.children()];
+    }
+
+    children(): Children {
+        return new Children([...this.byName.values()], this.folderUid);
+    }
+
+    held(): HeldEntry[] {
+        return [...this.byName.values()];
+    }
+
+    set(entry: Entry): void {
+        this.byName.set(entry.name, heldEntry(entry, this.folderUid, this.nodeKeys));
+    }
+
+    holds(uid: string): boolean {
+        return [...this.byName.values()].some((held) => uidOf(held) === uid);
+    }
+
+    delete(uid: string): void {
+        for (const [name, held] of this.byName) {
+            if (uidOf(held) === uid) this.byName.delete(name);
+        }
+    }
+}
+
+/**
+ * A folder's children, each built into an `Entry` only when asked for, so a PROPFIND of a large
+ * folder streams its body without first holding an `Entry` per child (MAC-3598).
+ */
+export class Children implements Iterable<Entry> {
+    constructor(
+        private readonly held: readonly HeldEntry[],
+        private readonly folderUid: string,
+    ) {}
+
+    get length(): number {
+        return this.held.length;
+    }
+
+    at(index: number): Entry | undefined {
+        const held = this.held[index];
+        return held && entryOf(held, this.folderUid);
+    }
+
+    /** The children whose name `hidden` does not hide. */
+    without(hidden: (name: string) => boolean): Children {
+        return new Children(
+            this.held.filter((held) => !hidden(held.name)),
+            this.folderUid,
+        );
+    }
+
+    *[Symbol.iterator](): Iterator<Entry> {
+        for (const held of this.held) yield entryOf(held, this.folderUid);
+    }
+}
 
 /** What the client declared about the file it uploads. */
 export type UploadOptions = {
@@ -35,6 +113,8 @@ export type DriveTreeOptions = {
      * its event scope; otherwise they are ignored.
      */
     restore?: ListingSnapshot;
+    /** Keep each file's node key in the listings, for `migrate-node-keys`. The serve leaves them out. */
+    nodeKeys?: boolean;
     /** The timer that aborts a stalled upload; the fake drive's clock under `--fake-drive`. */
     setTimeout?: (callback: () => unknown, ms: number) => unknown;
     clearTimeout?: (handle: never) => void;
@@ -107,11 +187,11 @@ export class DriveTree {
         if (!this.myFilesRoot) {
             return undefined;
         }
-        const listings = new Map<string, Entry[]>();
+        const listings = new Map<string, HeldEntry[]>();
         for (const [folderUid, pending] of this.listings) {
             const listing = this.loaded.get(pending);
             if (listing) {
-                listings.set(folderUid, [...listing.values()]);
+                listings.set(folderUid, listing.held());
             }
         }
         return { rootUid: this.myFilesRoot.uid, eventScopeId: this.myFilesRoot.treeEventScopeId, listings };
@@ -146,7 +226,12 @@ export class DriveTree {
     }
 
     async list(folder: Entry): Promise<Entry[]> {
-        return [...(await this.listing(folder.uid)).values()];
+        return (await this.listing(folder.uid)).entries();
+    }
+
+    /** As `list`, with each child built only when read. */
+    async children(folder: Entry): Promise<Children> {
+        return (await this.listing(folder.uid)).children();
     }
 
     /**
@@ -412,7 +497,7 @@ export class DriveTree {
         const pending = this.listings.get(parent.uid);
         const listing = pending && this.loaded.get(pending);
         if (listing) {
-            listing.set(entry.name, entry);
+            listing.set(entry);
         } else {
             this.listings.delete(parent.uid);
         }
@@ -504,7 +589,7 @@ export class DriveTree {
     dropListingsHolding(nodeUid: string): void {
         for (const [folderUid, pending] of this.listings) {
             const listing = this.loaded.get(pending);
-            if (listing && [...listing.values()].some((entry) => entry.uid === nodeUid)) {
+            if (listing?.holds(nodeUid)) {
                 this.listings.delete(folderUid);
             }
         }
@@ -543,10 +628,8 @@ export class DriveTree {
                 this.uploaded.delete(uid);
                 continue;
             }
-            for (const [name, held] of listing) {
-                if (held.uid === uid) listing.delete(name);
-            }
-            listing.set(entry.name, entry);
+            listing.delete(uid);
+            listing.set(entry);
             kept.add(uid);
         }
         return kept;
@@ -566,7 +649,7 @@ export class DriveTree {
             for await (const uid of this.sdk.iterateFolderChildrenNodeUids(folderUid)) {
                 uids.push(uid);
             }
-            const listing: Listing = new Map();
+            const listing = new Listing(folderUid, this.options.nodeKeys ?? false);
             for await (const node of this.sdk.iterateNodes(uids)) {
                 if ('missingUid' in node) {
                     continue;
@@ -578,7 +661,7 @@ export class DriveTree {
                     }
                     continue;
                 }
-                listing.set(entry.name, entry);
+                listing.set(entry);
             }
             return listing;
         });
@@ -622,7 +705,7 @@ export class DriveTree {
             return;
         }
         for (const [folderUid, entries] of saved.listings) {
-            const listing: Listing = new Map(entries.map((entry) => [entry.name, entry]));
+            const listing = Listing.of(folderUid, entries);
             const pending = Promise.resolve(listing);
             this.loaded.set(pending, listing);
             this.listings.set(folderUid, pending);
