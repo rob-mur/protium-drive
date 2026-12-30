@@ -157,8 +157,7 @@ describe('PendingTrash', () => {
         await pending.add(['Photos', 'hill.jpg']);
         await clock.advance(TRASH_DEBOUNCE_MS);
         expect(warnings).toHaveLength(1);
-        expect(warnings[0]).toContain('/Photos/beach.jpg');
-        expect(warnings[0]).toContain('/Photos/hill.jpg');
+        expect(warnings[0]).toContain('/Photos/beach.jpg, /Photos/hill.jpg');
         expect(warnings[0]).toContain('refused');
         expect(pending.hides(['Photos', 'beach.jpg'])).toBe(false);
         expect(pending.hides(['Photos', 'hill.jpg'])).toBe(false);
