@@ -69,7 +69,7 @@ const fileNode = (index: number, key: NodeKey) =>
         modificationTime: new Date('2026-01-02T00:00:00Z'),
         treeEventScopeId: 'volume-1',
         encryptedCrypto: { armoredKey: key.armoredKey },
-        activeRevision: { uid: `file-${index}-rev`, claimedSize: 2_000_000, claimedModificationTime: undefined, claimedDigests: {} },
+        activeRevision: { uid: `file-${index}~rev`, claimedSize: 2_000_000, claimedModificationTime: undefined, claimedDigests: {} },
     }) as unknown as NodeEntity;
 
 /** A Drive whose `Photos` folder holds `files` photos; the first `argon2` of them carry v6 Argon2 node keys. */

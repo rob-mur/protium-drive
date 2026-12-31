@@ -59,7 +59,7 @@ const photoNode = (index: number, parentUid: string, key: NodeKey) =>
         modificationTime: new Date('2026-01-02T00:00:00Z'),
         treeEventScopeId: 'volume-1',
         encryptedCrypto: { armoredKey: key.armoredKey },
-        activeRevision: { uid: `file-${index}-rev`, claimedSize: 2_000_000, claimedModificationTime: undefined, claimedDigests: {} },
+        activeRevision: { uid: `file-${index}~rev`, claimedSize: 2_000_000, claimedModificationTime: undefined, claimedDigests: {} },
     }) as unknown as NodeEntity;
 
 /**
