@@ -221,21 +221,30 @@ const PENDING_EVERY_S = 60;
 /** How long the mount may take to log a count after its clock moves past the count's time. */
 const COUNT_LOGGED_MS = 30_000;
 
+/** The real time the mount gets between two moves of its clock, for the work it does in real time. */
+const BETWEEN_MOVES_MS = 1_000;
+
 // The mount counts on its Receive arm's clock, so the step moves that clock on one count interval
 // at a time, instead of waiting for it in real time, until the latest count is the one claimed or
-// `seconds` of real time pass. After each move it waits for the count that move made. It moves the
-// clock only as many intervals as `seconds` spans (2 for 90 s), so a count that lags in real time
-// cannot run the clock on to other timers, such as the 240 s upload stall; after that it only waits.
+// `seconds` of real time pass. After each move it waits for the count that move made.
+//
+// rclone works in real time: it marks a file uploaded a moment after the Drive holds it, and a
+// count before that still includes the file. So for a count of 0 the clock goes on for as long as
+// the step waits, as a real one does: with a set number of moves, all of them can come before
+// rclone's mark, and no later count could then show it. For any other count an upload can be in
+// progress, so the clock moves only as many intervals as `seconds` spans (2 for 90 s), which
+// keeps it short of other timers, such as the 240 s upload stall.
 Then(/^within (\d+) seconds the mount's latest count of pending uploads is "([^"]*)"$/, async function (this: DriveWorld, seconds: string, count: string) {
   const mount = this.mount;
   claim(mount, () => `the mount was never started.\n${this.whatHappened()}`);
   const logged = () => pendingCounts(mount.process.output);
   const until = Date.now() + Number(seconds) * 1000;
-  let moves = Math.ceil(Number(seconds) / PENDING_EVERY_S);
+  let moves = Number.parseInt(count, 10) === 0 ? Number.POSITIVE_INFINITY : Math.ceil(Number(seconds) / PENDING_EVERY_S);
   while (logged().at(-1) !== count && Date.now() < until) {
     const before = logged().length;
     if (moves-- > 0) await this.passOnMount(PENDING_EVERY_S);
     await poll(() => logged().length > before || logged().at(-1) === count, { withinMs: Math.max(0, Math.min(COUNT_LOGGED_MS, until - Date.now())) });
+    if (logged().at(-1) !== count) await new Promise((resolve) => setTimeout(resolve, BETWEEN_MOVES_MS));
   }
   const counts = pendingCounts(mount.process.output);
   claim(
