@@ -99,6 +99,14 @@ When(/^another client replaces the file "([^"]*)" with "([^"]*)"$/, async functi
   await this.anotherClientReplaces(path, content);
 });
 
+When(/^another client renames "([^"]*)" to "([^"]*)"$/, async function (this: DriveWorld, path: string, name: string) {
+  await this.anotherClientRenames(path, name);
+});
+
+When(/^another client moves "([^"]*)" to the folder "([^"]*)"$/, async function (this: DriveWorld, path: string, folder: string) {
+  await this.anotherClientMoves(path, folder);
+});
+
 When(/^another client trashes "([^"]*)"$/, async function (this: DriveWorld, path: string) {
   await this.anotherClientTrashes(path);
 });

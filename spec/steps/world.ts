@@ -769,6 +769,18 @@ export class DriveWorld extends World {
     });
   }
 
+  async anotherClientRenames(path: string, name: string): Promise<void> {
+    const control = (await this.serving()).control;
+    if (control) await this.attempt(`renaming ${path} to ${name} as another client`, () => control.rename(path, name));
+    else this.trouble(`no control channel to rename ${path}`);
+  }
+
+  async anotherClientMoves(path: string, folder: string): Promise<void> {
+    const control = (await this.serving()).control;
+    if (control) await this.attempt(`moving ${path} to ${folder} as another client`, () => control.move(path, folder));
+    else this.trouble(`no control channel to move ${path}`);
+  }
+
   async anotherClientTrashes(path: string): Promise<void> {
     const control = (await this.ensureServing()).control;
     if (control) await this.attempt(`trashing ${path} as another client`, () => control.trash(path));

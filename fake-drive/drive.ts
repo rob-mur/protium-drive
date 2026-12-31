@@ -5,7 +5,7 @@
  *
  * Two objects share one Drive:
  * - `FakeDriveClient` is the SDK surface the product gets in place of `ProtonDriveClient`.
- * - `FakeDrive` holds the state. Its `add`, `rename` and `trash` act as another client, and its
+ * - `FakeDrive` holds the state. Its `add`, `rename`, `move` and `trash` act as another client, and its
  *   reads (`nodeAt`, `content`, `revisions`, `trashed`) are what the control channel answers.
  *
  * State lives in a directory, `DIR`, so the Drive survives a restart and two processes on one
@@ -371,6 +371,10 @@ export class FakeDrive {
         return this.change(() => this.renamed(uid, newName));
     }
 
+    move(path: string, folder: string): string {
+        return this.change(() => this.moved(this.resolve(path).uid, this.resolve(folder).uid));
+    }
+
     trash(path: string): string {
         this.sync();
         const uid = this.resolve(path).uid;
@@ -460,17 +464,20 @@ export class FakeDrive {
     }
 
     moveNode(uid: string, newParentUid: string): void {
-        this.changeLater(() => {
-            const node = this.require(uid);
-            if (uid === this.state.rootUid) throw new ValidationError('fake-drive: My files cannot be moved');
-            for (let at: NodeRecord | undefined = this.require(newParentUid); at; at = at.parentUid ? this.state.nodes[at.parentUid] : undefined) {
-                if (at.uid === uid) throw new ValidationError(`fake-drive: ${node.name} cannot move into itself or below itself`);
-            }
-            this.checkFreeName(newParentUid, node.name);
-            node.parentUid = newParentUid;
-            node.modified = new Date().toISOString();
-            this.emit(DriveEventType.NodeUpdated, node);
-        });
+        this.changeLater(() => this.moved(uid, newParentUid));
+    }
+
+    private moved(uid: string, newParentUid: string): string {
+        const node = this.require(uid);
+        if (uid === this.state.rootUid) throw new ValidationError('fake-drive: My files cannot be moved');
+        for (let at: NodeRecord | undefined = this.require(newParentUid); at; at = at.parentUid ? this.state.nodes[at.parentUid] : undefined) {
+            if (at.uid === uid) throw new ValidationError(`fake-drive: ${node.name} cannot move into itself or below itself`);
+        }
+        this.checkFreeName(newParentUid, node.name);
+        node.parentUid = newParentUid;
+        node.modified = new Date().toISOString();
+        this.emit(DriveEventType.NodeUpdated, node);
+        return uid;
     }
 
     trashNode(uid: string): void {

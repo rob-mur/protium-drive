@@ -37,6 +37,32 @@ Feature: Changes made elsewhere reach the serve through Drive events
       | name      | kind | size |
       | beach.jpg | file | 12   |
 
+  @id:a-file-renamed-elsewhere-shows-under-its-new-name-after-the-next-events
+  Scenario: A file another client renames shows under its new name after the serve reads the Drive's events
+    Given a Drive whose My files holds the file "Photos/beach.jpg" containing "sand and sea"
+    And the user mounts the Drive at a folder with a dir cache time of "1s"
+    When the user starts the mount
+    And the serve reads the Drive's events
+    Then within 15 seconds the mounted folder "Photos" holds exactly "beach.jpg"
+    When another client renames "Photos/beach.jpg" to "shore.jpg"
+    And the serve reads the Drive's events
+    Then within 15 seconds the mounted folder "Photos" holds exactly "shore.jpg"
+
+  @id:a-file-moved-elsewhere-shows-in-its-new-folder-after-the-next-events
+  Scenario: A file another client moves shows in its new folder after the serve reads the Drive's events
+    Given a Drive whose My files holds the file "Photos/beach.jpg" containing "sand and sea"
+    And the Drive's My files holds the file "Photos/hill.jpg" containing "green hill"
+    And the Drive's My files holds the file "Archive/snow.jpg" containing "white snow"
+    And the user mounts the Drive at a folder with a dir cache time of "1s"
+    When the user starts the mount
+    And the serve reads the Drive's events
+    Then within 15 seconds the mounted folder "Photos" holds exactly "beach.jpg, hill.jpg"
+    And within 15 seconds the mounted folder "Archive" holds exactly "snow.jpg"
+    When another client moves "Photos/beach.jpg" to the folder "Archive"
+    And the serve reads the Drive's events
+    Then within 15 seconds the mounted folder "Photos" holds exactly "hill.jpg"
+    And within 15 seconds the mounted folder "Archive" holds exactly "beach.jpg, snow.jpg"
+
   @id:the-serve-never-walks-the-folder-tree
   Scenario: The serve never walks the folder tree
     Given a Drive whose My files holds the file "Photos/beach.jpg" containing "sand and sea"

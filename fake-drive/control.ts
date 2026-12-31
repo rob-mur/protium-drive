@@ -13,6 +13,7 @@
  *                   nodeKey is "v4" (the default) or "argon2" (node-keys.ts); modificationTime is
  *                   the ISO 8601 time the upload claims. A file that exists gets a new revision.
  *   POST /rename   {path, name}                               -> {uid}
+ *   POST /move     {path, folder}                             -> {uid}
  *   POST /trash    {path}                                     -> {uid}
  *   POST /events/fire                                         -> {scopes}: polls the event scheduler
  *
@@ -89,6 +90,10 @@ export function startControlChannel(drive: FakeDrive, client: FakeDriveClient, e
         'POST /rename': async (request) => {
             const body = await jsonBody(request);
             return Response.json({ uid: drive.rename(field(body, 'path'), field(body, 'name')) });
+        },
+        'POST /move': async (request) => {
+            const body = await jsonBody(request);
+            return Response.json({ uid: drive.move(field(body, 'path'), field(body, 'folder')) });
         },
         'POST /trash': async (request) => {
             const body = await jsonBody(request);

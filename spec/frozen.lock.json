@@ -14,6 +14,22 @@
       "expected_status": "green"
     },
     {
+      "id": "a-file-renamed-elsewhere-shows-under-its-new-name-after-the-next-events",
+      "path": "spec/features/drive-events.feature",
+      "expected_status": "red",
+      "failing_step": [
+        "^within (\\d+) seconds the mounted folder \"([^\"]*)\" holds exactly \"([^\"]*)\"$"
+      ]
+    },
+    {
+      "id": "a-file-moved-elsewhere-shows-in-its-new-folder-after-the-next-events",
+      "path": "spec/features/drive-events.feature",
+      "expected_status": "red",
+      "failing_step": [
+        "^within (\\d+) seconds the mounted folder \"([^\"]*)\" holds exactly \"([^\"]*)\"$"
+      ]
+    },
+    {
       "id": "the-serve-never-walks-the-folder-tree",
       "duration_s": 2,
       "path": "spec/features/drive-events.feature",

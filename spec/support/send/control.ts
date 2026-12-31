@@ -134,6 +134,14 @@ export class Control {
     return this.json("POST", "add", undefined, { path, type: "file", content, modificationTime: modificationTime?.toISOString() });
   }
 
+  rename(path: string, name: string): Promise<{ uid: string }> {
+    return this.json("POST", "rename", undefined, { path, name });
+  }
+
+  move(path: string, folder: string): Promise<{ uid: string }> {
+    return this.json("POST", "move", undefined, { path, folder });
+  }
+
   trash(path: string): Promise<{ uid: string }> {
     return this.json("POST", "trash", undefined, { path });
   }
