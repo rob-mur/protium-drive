@@ -5,13 +5,24 @@
   ...
 }:
 
+let
+  # Only root can mount with the store's fusermount3, because a store file is never setuid. NixOS
+  # keeps its setuid copy in /run/wrappers/bin. A CI job pod has no such copy and runs as root.
+  fusermount3 = pkgs.writeShellScriptBin "fusermount3" ''
+    wrapper=/run/wrappers/bin/fusermount3
+    if [ -u "$wrapper" ]; then
+      exec "$wrapper" "$@"
+    fi
+    exec ${lib.getExe' pkgs.fuse3.bin "fusermount3"} "$@"
+  '';
+in
 {
   packages = [
     pkgs.actionlint
     pkgs.bun
     pkgs.coreutils
     # The mount runs fusermount3 to clear a mountpoint that a killed mount left mounted.
-    pkgs.fuse3.bin
+    fusermount3
     pkgs.git
     pkgs.jq
     pkgs.rclone
