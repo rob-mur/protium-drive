@@ -39,13 +39,13 @@
     },
     {
       "id": "a-drive-server-error-reaches-the-user-as-a-bad-gateway",
-      "duration_s": 3,
+      "duration_s": 2,
       "path": "spec/features/error-mapping.feature",
       "expected_status": "green"
     },
     {
       "id": "a-file-that-fails-verification-reaches-the-user-as-a-bad-gateway",
-      "duration_s": 3,
+      "duration_s": 2,
       "path": "spec/features/error-mapping.feature",
       "expected_status": "green"
     },
@@ -81,13 +81,13 @@
     },
     {
       "id": "a-slow-upload-that-still-moves-bytes-is-not-aborted",
-      "duration_s": 3,
+      "duration_s": 2,
       "path": "spec/features/error-mapping.feature",
       "expected_status": "green"
     },
     {
       "id": "an-upload-that-waits-behind-a-stalled-upload-starts-once-the-stalled-one-is-aborted",
-      "duration_s": 3,
+      "duration_s": 4,
       "path": "spec/features/error-mapping.feature",
       "expected_status": "green"
     },
@@ -117,7 +117,7 @@
     },
     {
       "id": "the-help-names-protium-drive",
-      "duration_s": 2,
+      "duration_s": 1,
       "path": "spec/features/identity.feature",
       "expected_status": "green"
     },
@@ -129,7 +129,7 @@
     },
     {
       "id": "the-mount-shows-drive-files-as-files",
-      "duration_s": 3,
+      "duration_s": 2,
       "path": "spec/features/mount.feature",
       "expected_status": "green"
     },
@@ -141,7 +141,7 @@
     },
     {
       "id": "a-mount-starts-on-a-folder-a-killed-mount-left",
-      "duration_s": 3,
+      "duration_s": 62,
       "path": "spec/features/mount.feature",
       "expected_status": "green"
     },
@@ -165,19 +165,19 @@
     },
     {
       "id": "migrating-a-folder-gives-its-files-v4-node-keys",
-      "duration_s": 3,
+      "duration_s": 2,
       "path": "spec/features/argon2-node-keys.feature",
       "expected_status": "green"
     },
     {
       "id": "a-serve-without-a-session-exits-asking-for-protium-drive-auth-login",
-      "duration_s": 2,
+      "duration_s": 1,
       "path": "spec/features/needs-login.feature",
       "expected_status": "green"
     },
     {
       "id": "a-serve-on-a-refused-session-exits-as-needing-login",
-      "duration_s": 7,
+      "duration_s": 8,
       "path": "spec/features/needs-login.feature",
       "expected_status": "green"
     },
@@ -189,13 +189,13 @@
     },
     {
       "id": "signing-in-while-the-serve-runs-is-refused",
-      "duration_s": 3,
+      "duration_s": 2,
       "path": "spec/features/needs-login.feature",
       "expected_status": "green"
     },
     {
       "id": "signing-out-while-the-serve-runs-is-refused",
-      "duration_s": 3,
+      "duration_s": 2,
       "path": "spec/features/needs-login.feature",
       "expected_status": "green"
     },
@@ -219,7 +219,7 @@
     },
     {
       "id": "listing-a-large-folder-loads-each-photo-once",
-      "duration_s": 2,
+      "duration_s": 3,
       "path": "spec/features/listing-performance.feature",
       "expected_status": "green"
     },
@@ -237,7 +237,7 @@
     },
     {
       "id": "a-restarted-serve-lists-a-large-folder-without-loading-its-nodes",
-      "duration_s": 4,
+      "duration_s": 3,
       "path": "spec/features/listing-performance.feature",
       "expected_status": "green"
     },
@@ -267,7 +267,7 @@
     },
     {
       "id": "a-mount-prints-one-line-once-mounted",
-      "duration_s": 3,
+      "duration_s": 2,
       "path": "spec/features/mount-ready.feature",
       "expected_status": "green"
     },
@@ -303,13 +303,13 @@
     },
     {
       "id": "a-running-mount-logs-0-pending-uploads-once-the-write-is-on-the-drive",
-      "duration_s": 5,
+      "duration_s": 4,
       "path": "spec/features/mount.feature",
       "expected_status": "green"
     },
     {
       "id": "a-mount-without-a-session-exits-asking-for-protium-drive-auth-login",
-      "duration_s": 2,
+      "duration_s": 1,
       "path": "spec/features/needs-login.feature",
       "expected_status": "green"
     },
@@ -387,13 +387,13 @@
     },
     {
       "id": "writing-into-a-listed-folder-lists-it-no-more",
-      "duration_s": 4,
+      "duration_s": 3,
       "path": "spec/features/listing-performance.feature",
       "expected_status": "green"
     },
     {
       "id": "a-restarted-serve-lists-a-name-with-a-backslash-without-loading-its-node",
-      "duration_s": 3,
+      "duration_s": 2,
       "path": "spec/features/listing-performance.feature",
       "expected_status": "green"
     },
@@ -405,7 +405,7 @@
     },
     {
       "id": "a-killed-serve-lists-a-large-folder-without-loading-its-nodes",
-      "duration_s": 4,
+      "duration_s": 3,
       "path": "spec/features/listing-performance.feature",
       "expected_status": "green"
     },
@@ -447,7 +447,7 @@
     },
     {
       "id": "a-required-sdk-update-tells-the-user-to-update",
-      "duration_s": 3,
+      "duration_s": 2,
       "path": "spec/features/proton-requirements.feature",
       "expected_status": "green"
     },
@@ -477,13 +477,13 @@
     },
     {
       "id": "a-range-from-the-middle-of-a-file-gives-exactly-those-bytes",
-      "duration_s": 4,
+      "duration_s": 5,
       "path": "spec/features/range-read.feature",
       "expected_status": "green"
     },
     {
       "id": "a-read-of-an-unlisted-file-during-a-walk-of-argon2-locked-files-starts-within-seconds",
-      "duration_s": 16,
+      "duration_s": 15,
       "path": "spec/features/walk-read.feature",
       "expected_status": "green"
     },
@@ -495,7 +495,7 @@
     },
     {
       "id": "a-name-no-path-can-hold-is-not-listed-and-its-skip-is-logged-once",
-      "duration_s": 3,
+      "duration_s": 2,
       "path": "spec/features/unreachable-names.feature",
       "expected_status": "green"
     },
@@ -549,13 +549,13 @@
     },
     {
       "id": "each-save-of-the-listings-logs-its-size-and-duration",
-      "duration_s": 4,
+      "duration_s": 3,
       "path": "spec/features/listing-performance.feature",
       "expected_status": "green"
     },
     {
       "id": "a-read-of-the-head-the-tail-and-the-middle-of-a-file-waits-for-two-blocks-not-three",
-      "duration_s": 12,
+      "duration_s": 11,
       "path": "spec/features/thumbnail-read.feature",
       "expected_status": "green"
     },
@@ -567,13 +567,13 @@
     },
     {
       "id": "a-written-folder-is-not-listed-again-after-the-next-events",
-      "duration_s": 4,
+      "duration_s": 3,
       "path": "spec/features/listing-performance.feature",
       "expected_status": "green"
     },
     {
       "id": "a-written-file-trashed-elsewhere-goes-after-the-next-events",
-      "duration_s": 3,
+      "duration_s": 2,
       "path": "spec/features/drive-events.feature",
       "expected_status": "green"
     },
@@ -591,13 +591,13 @@
     },
     {
       "id": "a-file-renamed-through-the-mount-keeps-its-node",
-      "duration_s": 3,
+      "duration_s": 2,
       "path": "spec/features/file-operations.feature",
       "expected_status": "green"
     },
     {
       "id": "a-file-moved-through-the-mount-keeps-its-node",
-      "duration_s": 3,
+      "duration_s": 2,
       "path": "spec/features/file-operations.feature",
       "expected_status": "green"
     },
@@ -669,13 +669,13 @@
     },
     {
       "id": "an-upload-refused-for-full-storage-reaches-the-user-as-insufficient-storage",
-      "duration_s": 4,
+      "duration_s": 3,
       "path": "spec/features/error-mapping.feature",
       "expected_status": "green"
     },
     {
       "id": "a-change-refused-for-full-storage-reaches-the-user-as-insufficient-storage",
-      "duration_s": 4,
+      "duration_s": 3,
       "path": "spec/features/error-mapping.feature",
       "expected_status": "green"
     },
@@ -717,7 +717,7 @@
     },
     {
       "id": "an-upload-too-large-for-the-plan-reaches-the-user-as-content-too-large",
-      "duration_s": 4,
+      "duration_s": 3,
       "path": "spec/features/error-mapping.feature",
       "expected_status": "green"
     },
